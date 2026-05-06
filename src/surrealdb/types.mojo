@@ -1,0 +1,177 @@
+from std.collections import Dict, List, Optional
+
+
+struct ReconnectPolicy:
+    var enabled: Bool
+    var max_attempts: Int
+    var base_delay_ms: Int
+
+    def __init__(
+        out self,
+        enabled: Bool = True,
+        max_attempts: Int = 8,
+        base_delay_ms: Int = 250,
+    ):
+        self.enabled = enabled
+        self.max_attempts = max_attempts
+        self.base_delay_ms = base_delay_ms
+
+
+struct ClientOptions:
+    var timeout_ms: Int
+    var reconnect: ReconnectPolicy
+
+    def __init__(
+        out self,
+        timeout_ms: Int = 10000,
+        reconnect: Optional[ReconnectPolicy] = None,
+    ):
+        self.timeout_ms = timeout_ms
+        if reconnect:
+            self.reconnect = reconnect.value()
+        else:
+            self.reconnect = ReconnectPolicy()
+
+
+struct ConnectOptions:
+    var namespace: Optional[String]
+    var database: Optional[String]
+    var access_token: Optional[String]
+
+    def __init__(
+        out self,
+        namespace: Optional[String] = None,
+        database: Optional[String] = None,
+        access_token: Optional[String] = None,
+    ):
+        self.namespace = namespace
+        self.database = database
+        self.access_token = access_token
+
+
+struct RpcRequest:
+    var id: String
+    var method: String
+    var params: List[String]
+    var has_params: Bool
+    var session: Optional[String]
+    var txn: Optional[String]
+
+    def __init__(
+        out self,
+        id: String,
+        method: String,
+        params: Optional[List[String]] = None,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ):
+        self.id = id
+        self.method = method
+        self.session = session
+        self.txn = txn
+
+        if params:
+            self.params = params.value()
+            self.has_params = True
+        else:
+            self.params = List[String]()
+            self.has_params = False
+
+
+struct RpcErrorObject:
+    var code: Int
+    var message: String
+
+    def __init__(out self, code: Int = -1, message: String = ""):
+        self.code = code
+        self.message = message
+
+
+struct RpcResponse:
+    var id: Optional[String]
+    var result_raw: List[UInt8]
+    var result: Optional[String]
+    var error: Optional[RpcErrorObject]
+
+    def __init__(
+        out self,
+        id: Optional[String] = None,
+        result_raw: Optional[List[UInt8]] = None,
+        result: Optional[String] = None,
+        error: Optional[RpcErrorObject] = None,
+    ):
+        self.id = id
+        if result_raw:
+            self.result_raw = result_raw.value()
+        else:
+            self.result_raw = List[UInt8]()
+        self.result = result
+        self.error = error
+
+    def is_error(self) -> Bool:
+        return Bool(self.error)
+
+    def is_ok(self) -> Bool:
+        return not self.is_error()
+
+    def has_result(self) -> Bool:
+        if self.result:
+            return True
+        return len(self.result_raw) > 0
+
+    def result_len(self) -> Int:
+        return len(self.result_raw)
+
+    def result_text(self) -> Optional[String]:
+        return self.result
+
+    def error_message(self) -> Optional[String]:
+        if self.error:
+            return Optional(self.error.value().message)
+        return None
+
+
+struct QueryResultChunk:
+    var query_index: Int
+    var status: String
+    var raw: List[UInt8]
+
+    def __init__(
+        out self,
+        query_index: Int,
+        status: String,
+        raw: Optional[List[UInt8]] = None,
+    ):
+        self.query_index = query_index
+        self.status = status
+        if raw:
+            self.raw = raw.value()
+        else:
+            self.raw = List[UInt8]()
+
+
+struct MethodParams:
+    var method: String
+    var params: List[String]
+
+    def __init__(out self, method: String, params: Optional[List[String]] = None):
+        self.method = method
+        if params:
+            self.params = params.value()
+        else:
+            self.params = List[String]()
+
+
+struct HeaderMap:
+    var values: Dict[String, String]
+
+    def __init__(out self):
+        self.values = Dict[String, String]()
+
+    def set(mut self, key: String, value: String):
+        self.values[key] = value
+
+    def get(self, key: String) -> Optional[String]:
+        if key in self.values:
+            return self.values[key]
+        return None

@@ -1,0 +1,10 @@
+.pixi/
+__pycache__/
+*.pyc
+*.o
+*.a
+*.so
+*.dylib
+*.mojopkg
+build/
+.out/
