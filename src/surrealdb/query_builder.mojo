@@ -1,7 +1,7 @@
 from std.collections import List, Optional
 
 
-struct SelectBuilder:
+struct SelectBuilder(Copyable, Movable):
     var target: String
     var projection: String
     var conditions: List[String]
@@ -19,27 +19,27 @@ struct SelectBuilder:
         self.start_val = None
         self.fetch_relations = List[String]()
 
-    def fields(owned self, projection: String) -> Self:
+    def fields(var self, projection: String) -> Self:
         self.projection = projection
         return self^
 
-    def where_clause(owned self, condition: String) -> Self:
+    def where_clause(var self, condition: String) -> Self:
         self.conditions.append(condition)
         return self^
 
-    def order_by(owned self, clause: String) -> Self:
+    def order_by(var self, clause: String) -> Self:
         self.order_clause = Optional(clause)
         return self^
 
-    def limit(owned self, n: Int) -> Self:
+    def limit(var self, n: Int) -> Self:
         self.limit_val = Optional(n)
         return self^
 
-    def start(owned self, n: Int) -> Self:
+    def start(var self, n: Int) -> Self:
         self.start_val = Optional(n)
         return self^
 
-    def fetch(owned self, relation: String) -> Self:
+    def fetch(var self, relation: String) -> Self:
         self.fetch_relations.append(relation)
         return self^
 
@@ -70,7 +70,7 @@ struct SelectBuilder:
         return out + ";"
 
 
-struct CreateBuilder:
+struct CreateBuilder(Copyable, Movable):
     var target: String
     var content_json: Optional[String]
     var set_clauses: List[String]
@@ -80,11 +80,11 @@ struct CreateBuilder:
         self.content_json = None
         self.set_clauses = List[String]()
 
-    def content(owned self, json: String) -> Self:
+    def content(var self, json: String) -> Self:
         self.content_json = Optional(json)
         return self^
 
-    def set_field(owned self, field: String, value: String) -> Self:
+    def set_field(var self, field: String, value: String) -> Self:
         self.set_clauses.append(field + " = " + value)
         return self^
 
@@ -101,7 +101,7 @@ struct CreateBuilder:
         return out + ";"
 
 
-struct UpdateBuilder:
+struct UpdateBuilder(Copyable, Movable):
     var target: String
     var mode: String
     var body: String
@@ -113,27 +113,27 @@ struct UpdateBuilder:
         self.body = "{}"
         self.conditions = List[String]()
 
-    def content(owned self, json: String) -> Self:
+    def content(var self, json: String) -> Self:
         self.mode = "CONTENT"
         self.body = json
         return self^
 
-    def merge(owned self, json: String) -> Self:
+    def merge(var self, json: String) -> Self:
         self.mode = "MERGE"
         self.body = json
         return self^
 
-    def patch(owned self, json: String) -> Self:
+    def patch(var self, json: String) -> Self:
         self.mode = "PATCH"
         self.body = json
         return self^
 
-    def replace(owned self, json: String) -> Self:
+    def replace(var self, json: String) -> Self:
         self.mode = "REPLACE"
         self.body = json
         return self^
 
-    def where_clause(owned self, condition: String) -> Self:
+    def where_clause(var self, condition: String) -> Self:
         self.conditions.append(condition)
         return self^
 
@@ -151,7 +151,7 @@ struct UpdateBuilder:
         return out + ";"
 
 
-struct UpsertBuilder:
+struct UpsertBuilder(Copyable, Movable):
     var target: String
     var mode: String
     var body: String
@@ -161,12 +161,12 @@ struct UpsertBuilder:
         self.mode = "CONTENT"
         self.body = "{}"
 
-    def content(owned self, json: String) -> Self:
+    def content(var self, json: String) -> Self:
         self.mode = "CONTENT"
         self.body = json
         return self^
 
-    def merge(owned self, json: String) -> Self:
+    def merge(var self, json: String) -> Self:
         self.mode = "MERGE"
         self.body = json
         return self^
@@ -175,7 +175,7 @@ struct UpsertBuilder:
         return "UPSERT " + self.target + " " + self.mode + " " + self.body + ";"
 
 
-struct DeleteBuilder:
+struct DeleteBuilder(Copyable, Movable):
     var target: String
     var conditions: List[String]
 
@@ -183,7 +183,7 @@ struct DeleteBuilder:
         self.target = target
         self.conditions = List[String]()
 
-    def where_clause(owned self, condition: String) -> Self:
+    def where_clause(var self, condition: String) -> Self:
         self.conditions.append(condition)
         return self^
 
@@ -200,7 +200,7 @@ struct DeleteBuilder:
         return out + ";"
 
 
-struct InsertBuilder:
+struct InsertBuilder(Copyable, Movable):
     var table: String
     var data_json: String
     var is_relation: Bool
@@ -210,11 +210,11 @@ struct InsertBuilder:
         self.data_json = "[]"
         self.is_relation = False
 
-    def values(owned self, json: String) -> Self:
+    def values(var self, json: String) -> Self:
         self.data_json = json
         return self^
 
-    def relation(owned self) -> Self:
+    def relation(var self) -> Self:
         self.is_relation = True
         return self^
 
@@ -225,7 +225,7 @@ struct InsertBuilder:
 
 
 # Backward-compatible alias: the old QueryBuilder is now SelectBuilder
-struct QueryBuilder:
+struct QueryBuilder(Copyable, Movable):
     var inner: SelectBuilder
 
     def __init__(out self, table: String):

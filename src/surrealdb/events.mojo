@@ -9,7 +9,7 @@ struct SurrealEventKind:
     comptime NS_DB_CHANGE = "using"
 
 
-struct SurrealEvent:
+struct SurrealEvent(Copyable, Movable):
     var kind: String
     var detail: Optional[String]
 
@@ -29,16 +29,16 @@ struct EventLog:
     def __init__(out self):
         self.events = List[SurrealEvent]()
 
-    def push(mut self, event: SurrealEvent):
-        self.events.append(event)
+    def push(mut self, var event: SurrealEvent):
+        self.events.append(event^)
 
     def push_kind(mut self, kind: String, detail: Optional[String] = None):
         self.events.append(SurrealEvent(kind=kind, detail=detail))
 
     def drain(mut self) -> List[SurrealEvent]:
-        var out = self.events
+        var out = self.events^
         self.events = List[SurrealEvent]()
-        return out
+        return out^
 
     def len(self) -> Int:
         return len(self.events)

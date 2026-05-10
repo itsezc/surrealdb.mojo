@@ -24,7 +24,22 @@ Mojo SDK for SurrealDB v3 focused on CBOR-first transport performance, multi-ses
 
 - Mojo stable toolchain (pinned in `pixi.toml` to `0.26.1.x`).
 - Pixi with community channels enabled (configured in `pixi.toml`).
-- Docker for integration tests.
+- The integration suite needs a SurrealDB server. `scripts/run_integration.sh`
+  auto-detects: it uses the local `surreal` CLI when present, otherwise falls
+  back to the `docker-compose.integration.yml` fixture.
+
+### Supported platforms
+
+The SDK has zero non-stdlib runtime dependencies — HTTP is implemented on a
+small libc-socket layer (`socket`/`connect`/`send`/`recv`/`setsockopt`/
+`getaddrinfo`) via Mojo's `sys.ffi.external_call`. Tested and CI-gated on:
+
+| Platform        | Architecture | Status |
+|-----------------|--------------|--------|
+| macOS           | arm64        | ✅ tested |
+| Linux           | x86_64       | ✅ tested |
+| Linux           | aarch64      | ✅ tested |
+| Windows         | —            | ⚠️ use WSL2 (Mojo isn't published for native Windows) |
 
 ## Quickstart
 

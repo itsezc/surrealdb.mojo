@@ -22,4 +22,3 @@ ci = { depends-on = ["check", "test-unit"] }
 
 [dependencies]
 mojo = ">=0.26.1.0,<0.26.2.0"
-lightbug_http = ">=0.26.1.2,<0.26.2.0"

@@ -25,7 +25,7 @@ struct StaticCredentialProvider:
 
     def get_credentials_cbor(self) -> List[UInt8]:
         var codec = CborCodec()
-        var pairs = List[(String, List[UInt8])]()
+        var pairs = List[Tuple[String, List[UInt8]]]()
         pairs.append(("ns", codec.encode_text(self.namespace)))
         pairs.append(("db", codec.encode_text(self.database)))
         pairs.append(("user", codec.encode_text(self.username)))

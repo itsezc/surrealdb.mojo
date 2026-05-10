@@ -5,7 +5,7 @@ from ..cbor.codec import CborCodec
 from .methods import RpcMethod
 
 
-struct RequestBuilder:
+struct RequestBuilder(Copyable, Movable):
     var next_id: Int
     var codec: CborCodec
 
@@ -21,14 +21,14 @@ struct RequestBuilder:
     def make(
         mut self,
         method: String,
-        params: Optional[List[List[UInt8]]] = None,
+        var params: Optional[List[List[UInt8]]] = None,
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcRequest:
         return RpcRequest(
             id=self.new_id(),
             method=method,
-            params=params,
+            params=params^,
             session=session,
             txn=txn,
         )
@@ -48,7 +48,7 @@ struct RequestBuilder:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(namespace))
         params.append(self.codec.encode_text(database))
-        return self.make(RpcMethod.USE, params=params, session=session)
+        return self.make(RpcMethod.USE, params=params^, session=session)
 
     def query(
         mut self,
@@ -59,8 +59,17 @@ struct RequestBuilder:
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(query))
-        params.append(self.codec.encode_text(bindings_json))
-        return self.make(RpcMethod.QUERY, params=params, session=session, txn=txn)
+        # SurrealDB's `query` RPC expects the second param to be a CBOR map of
+        # bindings, not a JSON-encoded string. For the v1 default of "{}" we
+        # emit an empty CBOR map (0xA0). Arbitrary bindings will be supported
+        # via a dedicated CBOR-bindings entrypoint in v1.x.
+        if bindings_json == "{}":
+            var empty_map = List[UInt8]()
+            empty_map.append(UInt8(0xA0))
+            params.append(empty_map^)
+        else:
+            params.append(self.codec.encode_text(bindings_json))
+        return self.make(RpcMethod.QUERY, params=params^, session=session, txn=txn)
 
     def begin(mut self, session: Optional[String] = None) -> RpcRequest:
         return self.make(RpcMethod.BEGIN, session=session)
@@ -68,12 +77,12 @@ struct RequestBuilder:
     def commit(mut self, txn: String, session: Optional[String] = None) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(txn))
-        return self.make(RpcMethod.COMMIT, params=params, session=session)
+        return self.make(RpcMethod.COMMIT, params=params^, session=session)
 
     def cancel(mut self, txn: String, session: Optional[String] = None) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(txn))
-        return self.make(RpcMethod.CANCEL, params=params, session=session)
+        return self.make(RpcMethod.CANCEL, params=params^, session=session)
 
     def attach(mut self, session_id: String) -> RpcRequest:
         return self.make(RpcMethod.ATTACH, session=Optional(session_id))
@@ -84,13 +93,13 @@ struct RequestBuilder:
     def let_var(
         mut self,
         name: String,
-        value_cbor: List[UInt8],
+        var value_cbor: List[UInt8],
         session: Optional[String] = None,
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(name))
-        params.append(value_cbor)
-        return self.make(RpcMethod.LET, params=params, session=session)
+        params.append(value_cbor^)
+        return self.make(RpcMethod.LET, params=params^, session=session)
 
     def unset_var(
         mut self,
@@ -99,25 +108,25 @@ struct RequestBuilder:
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(name))
-        return self.make(RpcMethod.UNSET, params=params, session=session)
+        return self.make(RpcMethod.UNSET, params=params^, session=session)
 
     def signin(
         mut self,
-        credentials_cbor: List[UInt8],
+        var credentials_cbor: List[UInt8],
         session: Optional[String] = None,
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
-        params.append(credentials_cbor)
-        return self.make(RpcMethod.SIGNIN, params=params, session=session)
+        params.append(credentials_cbor^)
+        return self.make(RpcMethod.SIGNIN, params=params^, session=session)
 
     def signup(
         mut self,
-        credentials_cbor: List[UInt8],
+        var credentials_cbor: List[UInt8],
         session: Optional[String] = None,
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
-        params.append(credentials_cbor)
-        return self.make(RpcMethod.SIGNUP, params=params, session=session)
+        params.append(credentials_cbor^)
+        return self.make(RpcMethod.SIGNUP, params=params^, session=session)
 
     def authenticate(
         mut self,
@@ -126,7 +135,7 @@ struct RequestBuilder:
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(token))
-        return self.make(RpcMethod.AUTHENTICATE, params=params, session=session)
+        return self.make(RpcMethod.AUTHENTICATE, params=params^, session=session)
 
     def invalidate(
         mut self,
@@ -137,15 +146,15 @@ struct RequestBuilder:
     def run_fn(
         mut self,
         fn_name: String,
-        args_cbor: List[List[UInt8]],
+        var args_cbor: List[List[UInt8]],
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(fn_name))
         params.append(self.codec.encode_null())
-        params.append(self.codec.encode_array(args_cbor))
-        return self.make(RpcMethod.RUN, params=params, session=session, txn=txn)
+        params.append(self.codec.encode_array(args_cbor^))
+        return self.make(RpcMethod.RUN, params=params^, session=session, txn=txn)
 
     def live_query(
         mut self,
@@ -155,7 +164,7 @@ struct RequestBuilder:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(table))
         params.append(self.codec.encode_bool(False))
-        return self.make(RpcMethod.LIVE, params=params, session=session)
+        return self.make(RpcMethod.LIVE, params=params^, session=session)
 
     def kill_query(
         mut self,
@@ -164,4 +173,4 @@ struct RequestBuilder:
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self.codec.encode_text(query_id))
-        return self.make(RpcMethod.KILL, params=params, session=session)
+        return self.make(RpcMethod.KILL, params=params^, session=session)

@@ -14,9 +14,11 @@ def test_encode_string():
 
 def test_encode_int_positive():
     var enc = CborValueEncoder()
+    # 42 > 23 uses the 1-byte extended form: 0x18 0x2A
     var encoded = enc.encode_int(42)
-    assert_equal(len(encoded), 1)
-    assert_equal(encoded[0], UInt8(42))
+    assert_equal(len(encoded), 2)
+    assert_equal(encoded[0], UInt8(0x18))
+    assert_equal(encoded[1], UInt8(42))
 
 
 def test_encode_int_negative():

@@ -48,9 +48,16 @@ def test_encode_text_helper():
 
 def test_encode_int_helper():
     var codec = CborCodec()
+    # CBOR positive int 42 > 23 uses the 1-byte extended form: 0x18 0x2A
     var pos = codec.encode_int(42)
-    assert_equal(len(pos), 1)
-    assert_equal(pos[0], UInt8(42))
+    assert_equal(len(pos), 2)
+    assert_equal(pos[0], UInt8(0x18))
+    assert_equal(pos[1], UInt8(42))
+
+    # Small positive int 5 fits in the type byte: major type 0, ai=5 => 0x05
+    var small = codec.encode_int(5)
+    assert_equal(len(small), 1)
+    assert_equal(small[0], UInt8(0x05))
 
     var neg = codec.encode_int(-1)
     # CBOR negative int -1 = major type 1 with value 0 => 0x20

@@ -1,7 +1,7 @@
 from std.collections import Dict, List, Optional
 
 
-struct ReconnectPolicy:
+struct ReconnectPolicy(Copyable, Movable):
     var enabled: Bool
     var max_attempts: Int
     var base_delay_ms: Int
@@ -17,7 +17,7 @@ struct ReconnectPolicy:
         self.base_delay_ms = base_delay_ms
 
 
-struct ClientOptions:
+struct ClientOptions(Copyable, Movable):
     var timeout_ms: Int
     var reconnect: ReconnectPolicy
 
@@ -28,12 +28,12 @@ struct ClientOptions:
     ):
         self.timeout_ms = timeout_ms
         if reconnect:
-            self.reconnect = reconnect.value()
+            self.reconnect = reconnect.value().copy()
         else:
             self.reconnect = ReconnectPolicy()
 
 
-struct ConnectOptions:
+struct ConnectOptions(Copyable, Movable):
     var namespace: Optional[String]
     var database: Optional[String]
     var access_token: Optional[String]
@@ -49,7 +49,7 @@ struct ConnectOptions:
         self.access_token = access_token
 
 
-struct RpcRequest:
+struct RpcRequest(Copyable, Movable):
     var id: String
     var method: String
     var params: List[List[UInt8]]
@@ -71,14 +71,14 @@ struct RpcRequest:
         self.txn = txn
 
         if params:
-            self.params = params.value()^
+            self.params = params.value().copy()
             self.has_params = True
         else:
             self.params = List[List[UInt8]]()
             self.has_params = False
 
 
-struct RpcErrorObject:
+struct RpcErrorObject(Copyable, Movable):
     var code: Int
     var message: String
 
@@ -87,7 +87,7 @@ struct RpcErrorObject:
         self.message = message
 
 
-struct RpcResponse:
+struct RpcResponse(Copyable, Movable):
     var id: Optional[String]
     var result_raw: List[UInt8]
     var result: Optional[String]
@@ -102,7 +102,7 @@ struct RpcResponse:
     ):
         self.id = id
         if result_raw:
-            self.result_raw = result_raw.value()
+            self.result_raw = result_raw.value().copy()
         else:
             self.result_raw = List[UInt8]()
         self.result = result
@@ -136,7 +136,7 @@ struct RpcResponse:
         return None
 
 
-struct QueryResultChunk:
+struct QueryResultChunk(Copyable, Movable):
     var query_index: Int
     var status: String
     var raw: List[UInt8]
@@ -150,24 +150,24 @@ struct QueryResultChunk:
         self.query_index = query_index
         self.status = status
         if raw:
-            self.raw = raw.value()
+            self.raw = raw.value().copy()
         else:
             self.raw = List[UInt8]()
 
 
-struct MethodParams:
+struct MethodParams(Copyable, Movable):
     var method: String
     var params: List[List[UInt8]]
 
     def __init__(out self, method: String, params: Optional[List[List[UInt8]]] = None):
         self.method = method
         if params:
-            self.params = params.value()
+            self.params = params.value().copy()
         else:
             self.params = List[List[UInt8]]()
 
 
-struct HeaderMap:
+struct HeaderMap(Copyable, Movable):
     var values: Dict[String, String]
 
     def __init__(out self):

@@ -35,7 +35,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-15.2.0-h934c35e_18.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libuuid-2.41.3-h5347b49_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libzlib-1.3.2-h25fd6f3_2.conda
-      - conda: https://repo.prefix.dev/modular-community/linux-64/lightbug_http-0.26.1.2-hb0f4dca_0.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.1.0-release.conda
       - conda: https://conda.modular.com/max/linux-64/mojo-0.26.1.0-release.conda
       - conda: https://conda.modular.com/max/linux-64/mojo-compiler-0.26.1.0-release.conda
@@ -53,7 +52,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyzmq-27.1.0-py312hda471dd_2.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-h853b02a_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/six-1.17.0-pyhe01879c_1.conda
-      - conda: https://repo.prefix.dev/modular-community/linux-64/small_time-26.1.0-hb0f4dca_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/tk-8.6.13-noxft_h366c992_103.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tomli-2.4.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/tornado-6.5.3-py314h5bd0f2a_0.conda
@@ -88,7 +86,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libstdcxx-15.2.0-hef695bb_18.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libuuid-2.41.3-h1022ec0_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libzlib-1.3.2-hdc9db2a_2.conda
-      - conda: https://repo.prefix.dev/modular-community/linux-aarch64/lightbug_http-0.26.1.2-he8cfe8b_0.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.1.0-release.conda
       - conda: https://conda.modular.com/max/linux-aarch64/mojo-0.26.1.0-release.conda
       - conda: https://conda.modular.com/max/linux-aarch64/mojo-compiler-0.26.1.0-release.conda
@@ -106,7 +103,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/pyzmq-27.1.0-py312hdf0a211_2.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/readline-8.3-hb682ff5_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/six-1.17.0-pyhe01879c_1.conda
-      - conda: https://repo.prefix.dev/modular-community/linux-aarch64/small_time-26.1.0-he8cfe8b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/tk-8.6.13-noxft_h0dc03b3_103.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tomli-2.4.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/tornado-6.5.3-py314hafb4487_0.conda
@@ -135,7 +131,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libsodium-1.0.21-h1a92334_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libsqlite-3.52.0-h1ae2325_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libzlib-1.3.2-h8088a28_2.conda
-      - conda: https://repo.prefix.dev/modular-community/osx-arm64/lightbug_http-0.26.1.2-h60d57d3_0.conda
       - conda: https://conda.modular.com/max/noarch/mblack-26.1.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-0.26.1.0-release.conda
       - conda: https://conda.modular.com/max/osx-arm64/mojo-compiler-0.26.1.0-release.conda
@@ -153,7 +148,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyzmq-27.1.0-py312h022ad19_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/readline-8.3-h46df422_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/six-1.17.0-pyhe01879c_1.conda
-      - conda: https://repo.prefix.dev/modular-community/osx-arm64/small_time-26.1.0-h60d57d3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tk-8.6.13-h010d191_3.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tomli-2.4.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tornado-6.5.4-py314h0612a62_0.conda
@@ -743,33 +737,6 @@ packages:
   license_family: Other
   size: 47759
   timestamp: 1774072956767
-- conda: https://repo.prefix.dev/modular-community/linux-64/lightbug_http-0.26.1.2-hb0f4dca_0.conda
-  sha256: 666132418500df47336a64d0d71fcf75e65e84916796d0da700070a5f0cf23aa
-  md5: d0b0f0dafc60ee5198633f597b72bd48
-  depends:
-  - mojo-compiler 0.26.1.*
-  - small_time >=26.1.0,<26.2.0
-  license: MIT
-  size: 2823149
-  timestamp: 1772028988666
-- conda: https://repo.prefix.dev/modular-community/linux-aarch64/lightbug_http-0.26.1.2-he8cfe8b_0.conda
-  sha256: 6ba8d8ee44fc16ba5d6b907867366b14eac1569ba920f75b4b3f7ed5cc87a767
-  md5: 82b4a14030cd2103ee96853ce8e8f07d
-  depends:
-  - mojo-compiler 0.26.1.*
-  - small_time >=26.1.0,<26.2.0
-  license: MIT
-  size: 2823082
-  timestamp: 1772028910883
-- conda: https://repo.prefix.dev/modular-community/osx-arm64/lightbug_http-0.26.1.2-h60d57d3_0.conda
-  sha256: d8da47654524743b1402cae4d52fe03c379f53d95c084aaa6263d6644d336362
-  md5: 9b1242d9984ac6fb8da5079baef72a49
-  depends:
-  - mojo-compiler 0.26.1.*
-  - small_time >=26.1.0,<26.2.0
-  license: MIT
-  size: 2822077
-  timestamp: 1772028929466
 - conda: https://conda.modular.com/max/noarch/mblack-26.1.0-release.conda
   noarch: python
   sha256: 6ccec52fe7354f44be93a41a122d2214ecdb030e6362afe8e7876eab35472e62
@@ -1132,27 +1099,6 @@ packages:
   license_family: MIT
   size: 18455
   timestamp: 1753199211006
-- conda: https://repo.prefix.dev/modular-community/linux-64/small_time-26.1.0-hb0f4dca_0.conda
-  sha256: 791bc40fe39996cc6d9c4ac5733d41a90552e715ec331e5a290ffbf77880cd60
-  depends:
-  - mojo-compiler 0.26.1.0.*
-  license: Apache-2.0
-  size: 1580533
-  timestamp: 1770580051030
-- conda: https://repo.prefix.dev/modular-community/linux-aarch64/small_time-26.1.0-he8cfe8b_0.conda
-  sha256: 7791c8c6987df2d93e572f9bbdb35920b8f30ce4a4f33150d70d00f4aa52c487
-  depends:
-  - mojo-compiler 0.26.1.0.*
-  license: Apache-2.0
-  size: 1580398
-  timestamp: 1770579978931
-- conda: https://repo.prefix.dev/modular-community/osx-arm64/small_time-26.1.0-h60d57d3_0.conda
-  sha256: 0be53c33d2c6e6393e93a56dc08f806ee52828bb1e9855fdf397838d50505834
-  depends:
-  - mojo-compiler 0.26.1.0.*
-  license: Apache-2.0
-  size: 1579363
-  timestamp: 1770579958761
 - conda: https://conda.anaconda.org/conda-forge/linux-64/tk-8.6.13-noxft_h366c992_103.conda
   sha256: cafeec44494f842ffeca27e9c8b0c27ed714f93ac77ddadc6aaf726b5554ebac
   md5: cffd3bdd58090148f4cfcd831f4b26ab

@@ -54,7 +54,7 @@ struct SurrealErrorInfo:
         self.kind = kind
         self.message = message
         if details:
-            self.details = details.value()
+            self.details = details.value().copy()
         else:
             self.details = Dict[String, String]()
 
@@ -62,45 +62,45 @@ struct SurrealErrorInfo:
         return self.kind + ": " + self.message
 
 
-def fail(kind: String, message: String) raises:
-    raise SurrealError(kind=kind, message=message).to_error()
+def fail(kind: String, message: String):
+    raise Error(kind + "(-1): " + message)
 
 
-def fail_connection(message: String) raises:
+def fail_connection(message: String):
     fail(SurrealErrorKind.CONNECTION, message)
 
 
-def fail_protocol(message: String) raises:
+def fail_protocol(message: String):
     fail(SurrealErrorKind.PROTOCOL, message)
 
 
-def fail_rpc(message: String) raises:
+def fail_rpc(message: String):
     fail(SurrealErrorKind.RPC, message)
 
 
-def fail_query(message: String) raises:
+def fail_query(message: String):
     fail(SurrealErrorKind.QUERY, message)
 
 
-def fail_auth(message: String) raises:
+def fail_auth(message: String):
     fail(SurrealErrorKind.AUTH, message)
 
 
-def fail_unsupported_feature(message: String) raises:
+def fail_unsupported_feature(message: String):
     fail(SurrealErrorKind.UNSUPPORTED_FEATURE, message)
 
 
-def fail_decode(message: String) raises:
+def fail_decode(message: String):
     fail(SurrealErrorKind.DECODE, message)
 
 
-def fail_live(message: String) raises:
+def fail_live(message: String):
     fail(SurrealErrorKind.LIVE, message)
 
 
-def fail_engine(message: String) raises:
+def fail_engine(message: String):
     fail(SurrealErrorKind.ENGINE, message)
 
 
-def fail_serialization(message: String) raises:
+def fail_serialization(message: String):
     fail(SurrealErrorKind.SERIALIZATION, message)

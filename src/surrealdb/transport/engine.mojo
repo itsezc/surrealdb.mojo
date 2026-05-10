@@ -10,7 +10,7 @@ struct EngineType:
     comptime WEBSOCKET = "ws"
 
 
-struct ActiveEngine:
+struct ActiveEngine(Copyable, Movable):
     var kind: String
     var http: Optional[HttpTransport]
     var websocket: Optional[WebSocketTransport]
@@ -21,22 +21,22 @@ struct ActiveEngine:
         self.websocket = None
 
     @staticmethod
-    def http_engine(transport: HttpTransport) -> ActiveEngine:
+    def http_engine(var transport: HttpTransport) -> ActiveEngine:
         var e = ActiveEngine()
         e.kind = EngineType.HTTP
-        e.http = Optional(transport)
+        e.http = Optional(transport^)
         e.websocket = None
-        return e
+        return e^
 
     @staticmethod
-    def ws_engine(transport: WebSocketTransport) -> ActiveEngine:
+    def ws_engine(var transport: WebSocketTransport) -> ActiveEngine:
         var e = ActiveEngine()
         e.kind = EngineType.WEBSOCKET
         e.http = None
-        e.websocket = Optional(transport)
-        return e
+        e.websocket = Optional(transport^)
+        return e^
 
-    def round_trip(mut self, payload: List[UInt8]) raises -> List[UInt8]:
+    def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
         if self.kind == EngineType.HTTP:
             if not self.http:
                 raise Error("ActiveEngine: http transport not initialized")
