@@ -6,18 +6,33 @@ from lightbug_http.http import HTTPRequest
 from lightbug_http.uri import URI
 
 from ..errors import fail_connection, fail_unsupported_feature
+from .engine_trait import EngineCapabilities
+
+
+struct LiveNotificationRaw:
+    var query_id: String
+    var action: String
+    var record_raw: List[UInt8]
+
+    def __init__(out self, query_id: String, action: String, record_raw: List[UInt8]):
+        self.query_id = query_id
+        self.action = action
+        self.record_raw = record_raw
+
 
 struct WebSocketTransport:
     var endpoint: String
     var connected: Bool
     var socket: Optional[TCPConnection]
     var receive_buffer: List[Byte]
+    var pending_notifications: List[LiveNotificationRaw]
 
     def __init__(out self, endpoint: String):
         self.endpoint = endpoint
         self.connected = False
         self.socket = None
         self.receive_buffer = List[Byte]()
+        self.pending_notifications = List[LiveNotificationRaw]()
 
     def connect(mut self) raises:
         if len(self.endpoint) == 0:
@@ -65,12 +80,13 @@ struct WebSocketTransport:
             var opcode = frame[0]
             var body = frame[1]
 
-            # Binary frame
-            if opcode == UInt8(0x2):
-                return body
-
-            # Text frame fallback
-            if opcode == UInt8(0x1):
+            # Binary or text frame — check if it's an unsolicited notification
+            if opcode == UInt8(0x2) or opcode == UInt8(0x1):
+                if self._is_live_notification(body):
+                    var notif = self._parse_notification(body)
+                    if notif:
+                        self.pending_notifications.append(notif.value())
+                    continue
                 return body
 
             # Ping -> Pong
@@ -233,6 +249,111 @@ struct WebSocketTransport:
         for i in range(count, len(self.receive_buffer)):
             remaining.append(self.receive_buffer[i])
         self.receive_buffer = remaining
+
+    def is_connected(self) -> Bool:
+        return self.connected
+
+    def capabilities(self) -> EngineCapabilities:
+        return EngineCapabilities.websocket()
+
+    def pop_notification(mut self, query_id: String) -> Optional[LiveNotificationRaw]:
+        for i in range(len(self.pending_notifications)):
+            if self.pending_notifications[i].query_id == query_id:
+                var notif = self.pending_notifications[i]
+                var remaining = List[LiveNotificationRaw]()
+                for j in range(len(self.pending_notifications)):
+                    if j != i:
+                        remaining.append(self.pending_notifications[j])
+                self.pending_notifications = remaining
+                return Optional(notif)
+        return None
+
+    def pop_any_notification(mut self) -> Optional[LiveNotificationRaw]:
+        if len(self.pending_notifications) == 0:
+            return None
+        var notif = self.pending_notifications[0]
+        var remaining = List[LiveNotificationRaw]()
+        for i in range(1, len(self.pending_notifications)):
+            remaining.append(self.pending_notifications[i])
+        self.pending_notifications = remaining
+        return Optional(notif)
+
+    def _try_drain_one_frame(mut self) raises:
+        if not self.socket or not self.connected:
+            return
+        try:
+            var conn = self.socket.value()
+            conn.set_recv_timeout(0)
+            var chunk = List[Byte](capacity=4096)
+            try:
+                _ = conn.read(chunk)
+                self.receive_buffer.extend(chunk)
+                if len(self.receive_buffer) >= 2:
+                    var frame = self._recv_frame()
+                    var opcode = frame[0]
+                    var body = frame[1]
+                    if opcode == UInt8(0x2) or opcode == UInt8(0x1):
+                        if self._is_live_notification(body):
+                            var notif = self._parse_notification(body)
+                            if notif:
+                                self.pending_notifications.append(notif.value())
+            except:
+                pass
+            try:
+                conn.set_recv_timeout(30)
+            except:
+                pass
+        except:
+            pass
+
+    def _is_live_notification(self, payload: List[UInt8]) -> Bool:
+        if len(payload) < 4:
+            return False
+        var first = Int(payload[0])
+        if (first >> 5) != 5:
+            return False
+        # "id" as CBOR text string: 0x62 0x69 0x64 followed by null 0xF6
+        for i in range(len(payload) - 3):
+            if (payload[i] == 0x62 and payload[i + 1] == 0x69
+                    and payload[i + 2] == 0x64):
+                if i + 3 < len(payload) and payload[i + 3] == 0xF6:
+                    return True
+        return False
+
+    def _parse_notification(self, payload: List[UInt8]) -> Optional[LiveNotificationRaw]:
+        # Minimal extraction: find "action" string value and record CBOR bytes
+        var action = self._extract_text_field(payload, "action")
+        var query_id = self._extract_text_field(payload, "id")
+        if len(action) == 0:
+            action = "UPDATE"
+        return Optional(LiveNotificationRaw(query_id=query_id, action=action, record_raw=payload))
+
+    def _extract_text_field(self, payload: List[UInt8], field: String) -> String:
+        var field_bytes = List(field.as_bytes())
+        var field_len = len(field_bytes)
+        if len(payload) < field_len + 2:
+            return ""
+        for i in range(len(payload) - field_len - 1):
+            # CBOR text string: major type 3, length = field_len
+            var header = Int(payload[i])
+            if (header >> 5) == 3 and (header & 0x1F) == field_len:
+                var match = True
+                for j in range(field_len):
+                    if i + 1 + j >= len(payload) or payload[i + 1 + j] != UInt8(field_bytes[j]):
+                        match = False
+                        break
+                if match:
+                    var val_start = i + 1 + field_len
+                    if val_start < len(payload):
+                        var vh = Int(payload[val_start])
+                        if (vh >> 5) == 3:
+                            var vlen = vh & 0x1F
+                            if val_start + 1 + vlen <= len(payload):
+                                var out = List[UInt8](capacity=vlen)
+                                for k in range(vlen):
+                                    out.append(payload[val_start + 1 + k])
+                                return String(unsafe_from_utf8=Span(out))
+        return ""
 
     def _port(self, uri: URI) -> UInt16:
         if uri.port:

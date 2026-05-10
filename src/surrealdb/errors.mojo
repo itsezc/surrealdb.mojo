@@ -9,6 +9,35 @@ struct SurrealErrorKind:
     comptime AUTH = "AuthError"
     comptime UNSUPPORTED_FEATURE = "UnsupportedFeatureError"
     comptime DECODE = "DecodeError"
+    comptime LIVE = "LiveQueryError"
+    comptime TIMEOUT = "TimeoutError"
+    comptime ENGINE = "EngineError"
+    comptime SERIALIZATION = "SerializationError"
+
+
+struct SurrealError:
+    var kind: String
+    var message: String
+    var code: Int
+    var context: String
+
+    def __init__(
+        out self,
+        kind: String,
+        message: String,
+        code: Int = -1,
+        context: String = "",
+    ):
+        self.kind = kind
+        self.message = message
+        self.code = code
+        self.context = context
+
+    def to_error(self) -> Error:
+        return Error(self.kind + "(" + String(self.code) + "): " + self.message)
+
+    def to_string(self) -> String:
+        return self.kind + ": " + self.message
 
 
 struct SurrealErrorInfo:
@@ -34,7 +63,7 @@ struct SurrealErrorInfo:
 
 
 def fail(kind: String, message: String) raises:
-    raise Error(kind + ": " + message)
+    raise SurrealError(kind=kind, message=message).to_error()
 
 
 def fail_connection(message: String) raises:
@@ -63,3 +92,15 @@ def fail_unsupported_feature(message: String) raises:
 
 def fail_decode(message: String) raises:
     fail(SurrealErrorKind.DECODE, message)
+
+
+def fail_live(message: String) raises:
+    fail(SurrealErrorKind.LIVE, message)
+
+
+def fail_engine(message: String) raises:
+    fail(SurrealErrorKind.ENGINE, message)
+
+
+def fail_serialization(message: String) raises:
+    fail(SurrealErrorKind.SERIALIZATION, message)

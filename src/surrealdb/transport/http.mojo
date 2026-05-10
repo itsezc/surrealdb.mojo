@@ -6,6 +6,7 @@ from lightbug_http.http import HTTPRequest, HTTPResponse
 from lightbug_http.uri import URI
 
 from ..errors import fail_connection, fail_protocol, fail_unsupported_feature
+from .engine_trait import EngineCapabilities
 
 
 struct HttpTransport:
@@ -132,6 +133,15 @@ struct HttpTransport:
         for b in response.body_raw:
             out.append(UInt8(b))
         return out
+
+    def is_connected(self) -> Bool:
+        return len(self.endpoint) > 0
+
+    def close(mut self):
+        pass
+
+    def capabilities(self) -> EngineCapabilities:
+        return EngineCapabilities.http()
 
     def _port(self, uri: URI) -> UInt16:
         if uri.port:

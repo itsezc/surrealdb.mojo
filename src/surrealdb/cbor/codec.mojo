@@ -5,6 +5,9 @@ from .tags import CborTags
 
 
 struct CborCodec:
+    def __init__(out self):
+        pass
+
     def encode_rpc_request(self, request: RpcRequest) -> List[UInt8]:
         var out = List[UInt8]()
 
@@ -26,7 +29,7 @@ struct CborCodec:
 
         if request.has_params:
             self._encode_text("params", out)
-            self._encode_text_array(request.params, out)
+            self._encode_raw_array(request.params, out)
 
         if request.session:
             self._encode_text("session", out)
@@ -86,6 +89,123 @@ struct CborCodec:
         var parsed = self._decode_value_at(payload, 0)
         return parsed[0]
 
+    def encode_text(self, s: String) -> List[UInt8]:
+        var out = List[UInt8]()
+        self._encode_text(s, out)
+        return out
+
+    def encode_int(self, n: Int) -> List[UInt8]:
+        var out = List[UInt8]()
+        if n >= 0:
+            self._encode_type_value(0, n, out)
+        else:
+            self._encode_type_value(1, -1 - n, out)
+        return out
+
+    def encode_bool(self, b: Bool) -> List[UInt8]:
+        var out = List[UInt8]()
+        if b:
+            out.append(UInt8(0xF5))
+        else:
+            out.append(UInt8(0xF4))
+        return out
+
+    def encode_null(self) -> List[UInt8]:
+        var out = List[UInt8]()
+        out.append(UInt8(0xF6))
+        return out
+
+    def encode_float64(self, f: Float64) -> List[UInt8]:
+        var out = List[UInt8]()
+        out.append(UInt8(0xFB))
+        var bits = f.to_bits()
+        out.append(UInt8((bits >> 56) & 0xFF))
+        out.append(UInt8((bits >> 48) & 0xFF))
+        out.append(UInt8((bits >> 40) & 0xFF))
+        out.append(UInt8((bits >> 32) & 0xFF))
+        out.append(UInt8((bits >> 24) & 0xFF))
+        out.append(UInt8((bits >> 16) & 0xFF))
+        out.append(UInt8((bits >> 8) & 0xFF))
+        out.append(UInt8(bits & 0xFF))
+        return out
+
+    def encode_array(self, items: List[List[UInt8]]) -> List[UInt8]:
+        var out = List[UInt8]()
+        self._encode_raw_array(items, out)
+        return out
+
+    def encode_map(self, pairs: List[(String, List[UInt8])]) -> List[UInt8]:
+        var out = List[UInt8]()
+        self._encode_map_header(len(pairs), out)
+        for pair in pairs:
+            self._encode_text(pair[0], out)
+            for b in pair[1]:
+                out.append(b)
+        return out
+
+    def decode_live_notification(
+        self, payload: List[UInt8]
+    ) -> Optional[(String, String, List[UInt8])]:
+        # Returns (query_id, action, record_raw) if this is an unsolicited live notification.
+        # A notification has "id": null in the envelope.
+        if len(payload) < 2:
+            return None
+
+        var head = self._read_head(payload, 0)
+        if head[0] != 5:
+            return None
+
+        var pairs = head[2]
+        var cursor = head[3]
+        var id_is_null = False
+        var action = ""
+        var result_raw = List[UInt8]()
+
+        for _ in range(pairs):
+            var key_start = cursor
+            cursor = self._item_end(payload, key_start)
+            if cursor <= key_start:
+                return None
+            var key = self._decode_text_item(payload, key_start)
+
+            var val_start = cursor
+            cursor = self._item_end(payload, val_start)
+            if cursor <= val_start:
+                return None
+
+            if key == "id":
+                # Check for null (0xF6)
+                if val_start < len(payload) and payload[val_start] == UInt8(0xF6):
+                    id_is_null = True
+            elif key == "result":
+                result_raw = self._slice(payload, val_start, cursor)
+                # Try to extract action from the result map
+                action = self._extract_action(result_raw)
+
+        if not id_is_null:
+            return None
+        return Optional((String(""), action, result_raw))
+
+    def _extract_action(self, payload: List[UInt8]) -> String:
+        var head = self._read_head(payload, 0)
+        if head[0] != 5:
+            return ""
+        var pairs = head[2]
+        var cursor = head[3]
+        for _ in range(pairs):
+            var key_start = cursor
+            cursor = self._item_end(payload, key_start)
+            if cursor <= key_start:
+                return ""
+            var key = self._decode_text_item(payload, key_start)
+            var val_start = cursor
+            cursor = self._item_end(payload, val_start)
+            if cursor <= val_start:
+                return ""
+            if key == "action":
+                return self._decode_text_item(payload, val_start)
+        return ""
+
     def encode_tagged_text(self, tag: Int, value: String) -> List[UInt8]:
         var out = List[UInt8]()
         self._encode_tag(tag, out)
@@ -117,6 +237,12 @@ struct CborCodec:
         self._encode_type_value(2, len(value), out)
         for b in value:
             out.append(b)
+
+    def _encode_raw_array(mut self, items: List[List[UInt8]], mut out: List[UInt8]):
+        self._encode_array_header(len(items), out)
+        for item in items:
+            for b in item:
+                out.append(b)
 
     def _encode_text_array(mut self, values: List[String], mut out: List[UInt8]):
         self._encode_array_header(len(values), out)

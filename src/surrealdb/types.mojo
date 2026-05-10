@@ -52,7 +52,7 @@ struct ConnectOptions:
 struct RpcRequest:
     var id: String
     var method: String
-    var params: List[String]
+    var params: List[List[UInt8]]
     var has_params: Bool
     var session: Optional[String]
     var txn: Optional[String]
@@ -61,7 +61,7 @@ struct RpcRequest:
         out self,
         id: String,
         method: String,
-        params: Optional[List[String]] = None,
+        params: Optional[List[List[UInt8]]] = None,
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ):
@@ -71,10 +71,10 @@ struct RpcRequest:
         self.txn = txn
 
         if params:
-            self.params = params.value()
+            self.params = params.value()^
             self.has_params = True
         else:
-            self.params = List[String]()
+            self.params = List[List[UInt8]]()
             self.has_params = False
 
 
@@ -130,6 +130,11 @@ struct RpcResponse:
             return Optional(self.error.value().message)
         return None
 
+    def error_code(self) -> Optional[Int]:
+        if self.error:
+            return Optional(self.error.value().code)
+        return None
+
 
 struct QueryResultChunk:
     var query_index: Int
@@ -152,14 +157,14 @@ struct QueryResultChunk:
 
 struct MethodParams:
     var method: String
-    var params: List[String]
+    var params: List[List[UInt8]]
 
-    def __init__(out self, method: String, params: Optional[List[String]] = None):
+    def __init__(out self, method: String, params: Optional[List[List[UInt8]]] = None):
         self.method = method
         if params:
             self.params = params.value()
         else:
-            self.params = List[String]()
+            self.params = List[List[UInt8]]()
 
 
 struct HeaderMap:
