@@ -42,11 +42,11 @@ jobs:
       - name: Install pixi
         uses: prefix-dev/setup-pixi@ba3bb36eb2066252b2363392b7739741bb777659 # v0.8.1
 
-      # The integration script auto-detects: it uses the local `surreal` CLI
-      # when present, otherwise falls back to docker compose. Install the
-      # CLI on every runner so the path is consistent across platforms.
       - name: Install SurrealDB CLI
         run: curl -sSf https://install.surrealdb.com | sh
 
-      - name: Integration tests
+      - name: Integration tests (HTTP)
         run: pixi run test-integration
+
+      - name: Integration tests (HTTPS)
+        run: pixi run test-integration-https

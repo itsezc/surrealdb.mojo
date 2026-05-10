@@ -1,6 +1,7 @@
 from std.collections import List, Optional
 
 from ..cbor import CborCodec
+from ..json import JsonCodec
 from ..errors import fail_connection, fail_unsupported_feature
 from ..query_builder import (
     CreateBuilder,
@@ -23,11 +24,17 @@ struct AsyncSurrealClient(Copyable, Movable):
 
     var options: ClientOptions
     var request_builder: RequestBuilder
+    # Both codecs are constructed up front; `format` selects which one
+    # encodes/decodes a given RPC. Keeping both means switching wire
+    # format is a runtime knob, not a different client struct.
     var cbor: CborCodec
+    var json: JsonCodec
+    var format: String
 
     var namespace: Optional[String]
     var database: Optional[String]
     var access_token: Optional[String]
+    var tls_insecure: Bool
 
     var active_engine: Optional[ActiveEngine]
 
@@ -42,10 +49,13 @@ struct AsyncSurrealClient(Copyable, Movable):
 
         self.request_builder = RequestBuilder()
         self.cbor = CborCodec()
+        self.json = JsonCodec()
+        self.format = "cbor"
 
         self.namespace = None
         self.database = None
         self.access_token = None
+        self.tls_insecure = False
         self.active_engine = None
 
     def connect(
@@ -60,6 +70,9 @@ struct AsyncSurrealClient(Copyable, Movable):
             self.namespace = opts.namespace
             self.database = opts.database
             self.access_token = opts.access_token
+            self.tls_insecure = opts.tls_insecure
+            self.format = opts.format
+            self.request_builder = RequestBuilder(format=opts.format)
 
         self.active_engine = Optional(self._build_engine(endpoint))
         self.connected = True
@@ -459,10 +472,18 @@ struct AsyncSurrealClient(Copyable, Movable):
         if not self.connected:
             fail_connection("client is not connected")
 
-        var payload = self.cbor.encode_rpc_request(request)
+        var payload: List[UInt8]
+        if self.format == "json":
+            payload = self.json.encode_rpc_request(request)
+        else:
+            payload = self.cbor.encode_rpc_request(request)
+
         if not self.active_engine:
             fail_connection("no active engine")
         var response_payload = self.active_engine.value().round_trip(payload)
+
+        if self.format == "json":
+            return self.json.decode_rpc_response(response_payload)
         return self.cbor.decode_rpc_response(response_payload)
 
     def _build_engine(mut self, endpoint: String) -> ActiveEngine:
@@ -488,6 +509,8 @@ struct AsyncSurrealClient(Copyable, Movable):
                     namespace=self.namespace,
                     database=self.database,
                     timeout_ms=self.options.timeout_ms,
+                    tls_insecure=self.tls_insecure,
+                    format=self.format,
                 )
             )
         return ActiveEngine.ws_engine(WebSocketTransport(endpoint))

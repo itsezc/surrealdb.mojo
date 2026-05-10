@@ -1,7 +1,7 @@
 from std.testing import TestSuite, assert_true, assert_false, assert_raises
 from std.collections import Optional
 
-from surrealdb import AsyncSurrealClient, ConnectOptions
+from surrealdb import AsyncSurrealClient, ConnectOptions, RpcFormat
 
 
 # Integration tests assume a SurrealDB instance is listening on
@@ -57,6 +57,24 @@ def test_close_resets_state():
     assert_true(client.is_connected())
     client.close()
     assert_false(client.is_connected())
+
+
+def test_http_query_returns_ok_json():
+    # Same as `test_http_query_returns_ok` but talking JSON-RPC. The
+    # transport sets `Content-Type: application/json` and the SDK uses
+    # `JsonCodec` for both the request envelope and the response.
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        "http://localhost:8000/rpc",
+        ConnectOptions(
+            namespace=Optional(String("test")),
+            database=Optional(String("test")),
+            access_token=Optional(String("Basic cm9vdDpyb290")),
+            format=RpcFormat.JSON,
+        ),
+    )
+    var resp = client.query("RETURN 1 + 1;")
+    assert_true(resp.is_ok())
 
 
 def test_ws_connect_raises_on_first_call():

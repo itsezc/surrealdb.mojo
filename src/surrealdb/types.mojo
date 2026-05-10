@@ -1,6 +1,18 @@
 from std.collections import Dict, List, Optional
 
 
+struct RpcFormat:
+    """Wire formats supported by the SurrealDB `/rpc` endpoint.
+
+    The SDK ships codecs for both formats so callers can choose between
+    CBOR (compact, type-preserving, default) and JSON (human-readable,
+    matches the SurrealDB JavaScript v2 SDK).
+    """
+
+    comptime CBOR = "cbor"
+    comptime JSON = "json"
+
+
 struct ReconnectPolicy(Copyable, Movable):
     var enabled: Bool
     var max_attempts: Int
@@ -37,16 +49,27 @@ struct ConnectOptions(Copyable, Movable):
     var namespace: Optional[String]
     var database: Optional[String]
     var access_token: Optional[String]
+    # When true, the TLS layer skips peer-certificate verification.
+    # Intended for self-signed dev fixtures only; do not use in production.
+    var tls_insecure: Bool
+    # Wire format used for the RPC envelope. One of `RpcFormat.CBOR`
+    # or `RpcFormat.JSON`. Defaults to CBOR, which is the format the
+    # SurrealDB server uses internally and the most compact on the wire.
+    var format: String
 
     def __init__(
         out self,
         namespace: Optional[String] = None,
         database: Optional[String] = None,
         access_token: Optional[String] = None,
+        tls_insecure: Bool = False,
+        format: String = "cbor",
     ):
         self.namespace = namespace
         self.database = database
         self.access_token = access_token
+        self.tls_insecure = tls_insecure
+        self.format = format
 
 
 struct RpcRequest(Copyable, Movable):

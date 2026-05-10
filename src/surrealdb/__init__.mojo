@@ -7,6 +7,7 @@ from .client import (
     TransactionHandle,
 )
 from .cbor import CborCodec, CborTags, CborValueDecoder, CborValueEncoder, DecodedValue, encode_none
+from .json import JsonCodec
 from .errors import (
     SurrealError,
     SurrealErrorInfo,
@@ -31,6 +32,7 @@ from .types import (
     QueryResultChunk,
     ReconnectPolicy,
     RpcErrorObject,
+    RpcFormat,
     RpcRequest,
     RpcResponse,
 )

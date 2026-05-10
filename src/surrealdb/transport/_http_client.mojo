@@ -2,6 +2,7 @@ from std.collections import List, Optional
 
 from ..errors import fail_connection, fail_protocol
 from ._socket import TcpSocket
+from ._tls import TlsConnection, https_built
 
 
 struct HttpUrl(Copyable, Movable):
@@ -18,19 +19,27 @@ struct HttpUrl(Copyable, Movable):
 
 
 def parse_http_url(url: String) -> HttpUrl:
-    """Parse `http://host[:port]/path` URLs. https:// is rejected.
+    """Parse `http://host[:port]/path` and `https://host[:port]/path` URLs.
 
-    No query/fragment handling is needed for the SurrealDB RPC endpoint."""
+    HTTPS is only usable when the consumer built the binary with
+    `-D HTTPS=1` and linked against OpenSSL. `https://` URLs parse
+    successfully on every build so that the routing decision can live
+    in `http_post_cbor`, which raises a clearer error if HTTPS isn't
+    available.
+    """
     var rest: String
     var scheme: String
+    var default_port: UInt16
     if url.startswith("http://"):
         scheme = "http"
         rest = String(url[7:len(url)])
+        default_port = UInt16(80)
     elif url.startswith("https://"):
-        fail_connection("https transport is not available in v1")
-        return HttpUrl("", "", UInt16(0), "")
+        scheme = "https"
+        rest = String(url[8:len(url)])
+        default_port = UInt16(443)
     else:
-        fail_connection("unsupported url scheme (expected http://): " + url)
+        fail_connection("unsupported url scheme (expected http:// or https://): " + url)
         return HttpUrl("", "", UInt16(0), "")
 
     # Split host[:port] from path.
@@ -60,7 +69,7 @@ def parse_http_url(url: String) -> HttpUrl:
     var port: UInt16
     if colon < 0:
         host = hostport^
-        port = UInt16(80)
+        port = default_port
     else:
         host = String(hostport[0:colon])
         var p = atol(String(hostport[colon + 1:len(hostport)]))
@@ -143,32 +152,19 @@ def _header_value(headers: String, name_lower: String) -> Optional[String]:
     return None
 
 
-def http_post_cbor(
+def _build_request_head(
     url: HttpUrl,
-    body: List[UInt8],
+    body_len: Int,
     auth_header: Optional[String],
     namespace: Optional[String],
     database: Optional[String],
-    timeout_ms: Int,
-) -> Tuple[Int, List[UInt8]]:
-    """Send a POST with an application/cbor body and parse the response.
-
-    Uses Connection: close + Content-Length framing — sufficient for the
-    SurrealDB RPC endpoint, which returns a single CBOR document per request.
-    Transfer-Encoding: chunked is not currently supported.
-    """
-    var timeout_s = timeout_ms // 1000
-    if timeout_s < 1:
-        timeout_s = 1
-
-    var sock = TcpSocket(url.host, url.port, timeout_seconds=timeout_s)
-
-    # Build request head.
+    content_type: String,
+) -> String:
     var head = String("POST ") + url.path + " HTTP/1.1\r\n"
     head += "Host: " + url.host + ":" + String(url.port) + "\r\n"
-    head += "Content-Type: application/cbor\r\n"
-    head += "Accept: application/cbor\r\n"
-    head += "Content-Length: " + String(len(body)) + "\r\n"
+    head += "Content-Type: " + content_type + "\r\n"
+    head += "Accept: " + content_type + "\r\n"
+    head += "Content-Length: " + String(body_len) + "\r\n"
     head += "Connection: close\r\n"
     if auth_header:
         head += "Authorization: " + auth_header.value() + "\r\n"
@@ -177,12 +173,19 @@ def http_post_cbor(
     if database:
         head += "Surreal-DB: " + database.value() + "\r\n"
     head += "\r\n"
+    return head^
 
+
+def _drive_tcp(
+    url: HttpUrl,
+    head: String,
+    body: List[UInt8],
+    timeout_s: Int,
+) -> List[UInt8]:
+    var sock = TcpSocket(url.host, url.port, timeout_seconds=timeout_s)
     sock.write_all(Span(head.as_bytes()))
     sock.write_all(Span(body))
 
-    # Drain response into a buffer until EOF (Connection: close) or until
-    # we've read header + Content-Length bytes.
     var raw = List[UInt8]()
     var header_end = -1
     var content_length = -1
@@ -207,7 +210,100 @@ def http_post_cbor(
                 break
 
     sock.close()
+    return raw^
 
+
+def _drive_tls(
+    url: HttpUrl,
+    head: String,
+    body: List[UInt8],
+    timeout_s: Int,
+    tls_insecure: Bool,
+) -> List[UInt8]:
+    @parameter
+    if not https_built():
+        fail_connection(
+            "https transport requires building with `-D HTTPS=1` and"
+            " `-Xlinker -lssl -Xlinker -lcrypto`"
+        )
+        return List[UInt8]()
+
+    @parameter
+    if https_built():
+        var conn = TlsConnection(
+            url.host,
+            url.port,
+            timeout_seconds=timeout_s,
+            insecure=tls_insecure,
+        )
+        conn.write_all(Span(head.as_bytes()))
+        conn.write_all(Span(body))
+
+        var raw = List[UInt8]()
+        var header_end = -1
+        var content_length = -1
+        while True:
+            var got = conn.read_some(raw, 4096)
+            if got == 0:
+                break
+
+            if header_end < 0:
+                header_end = _find_double_crlf(raw)
+                if header_end > 0:
+                    var head_block = List[UInt8](capacity=header_end)
+                    for i in range(header_end - 4):
+                        head_block.append(raw[i])
+                    var head_str = String(unsafe_from_utf8=Span(head_block))
+                    var cl = _header_value(head_str, "content-length")
+                    if cl:
+                        content_length = atol(cl.value())
+
+            if header_end >= 0 and content_length >= 0:
+                if len(raw) >= header_end + content_length:
+                    break
+
+        conn.close()
+        return raw^
+
+    return List[UInt8]()
+
+
+def http_post_cbor(
+    url: HttpUrl,
+    body: List[UInt8],
+    auth_header: Optional[String],
+    namespace: Optional[String],
+    database: Optional[String],
+    timeout_ms: Int,
+    tls_insecure: Bool = False,
+    content_type: String = "application/cbor",
+) -> Tuple[Int, List[UInt8]]:
+    """Send a POST with an application/cbor body and parse the response.
+
+    Uses Connection: close + Content-Length framing, which is what the
+    SurrealDB RPC endpoint returns. Transfer-Encoding: chunked isn't
+    handled.
+
+    For `https://` URLs the body is routed through `_drive_tls`, which
+    requires the binary to be built with `-D HTTPS=1` and linked against
+    OpenSSL. For plain `http://` URLs the request goes over a raw TCP
+    socket with no extra dependencies.
+    """
+    var timeout_s = timeout_ms // 1000
+    if timeout_s < 1:
+        timeout_s = 1
+
+    var head = _build_request_head(
+        url, len(body), auth_header, namespace, database, content_type
+    )
+
+    var raw: List[UInt8]
+    if url.scheme == "https":
+        raw = _drive_tls(url, head, body, timeout_s, tls_insecure)
+    else:
+        raw = _drive_tcp(url, head, body, timeout_s)
+
+    var header_end = _find_double_crlf(raw)
     if header_end < 0:
         fail_protocol("http response has no header terminator")
         return Tuple(-1, List[UInt8]())
@@ -225,6 +321,16 @@ def http_post_cbor(
     for i in range(status_eol):
         status_bytes.append(raw[i])
     var status = _parse_status_line(String(unsafe_from_utf8=Span(status_bytes)))
+
+    # Look up Content-Length to know how many body bytes to slice.
+    var head_block = List[UInt8](capacity=header_end)
+    for i in range(header_end - 4):
+        head_block.append(raw[i])
+    var head_str = String(unsafe_from_utf8=Span(head_block))
+    var cl = _header_value(head_str, "content-length")
+    var content_length = -1
+    if cl:
+        content_length = atol(cl.value())
 
     var body_out = List[UInt8]()
     if content_length >= 0:
