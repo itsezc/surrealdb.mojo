@@ -1,28 +1,28 @@
 from std.collections import List, Optional
 
 
-struct Table:
+struct Table(Copyable, Movable):
     var name: String
 
     def __init__(out self, name: String):
         self.name = name
 
 
-struct Uuid:
+struct Uuid(Copyable, Movable):
     var value: String
 
     def __init__(out self, value: String):
         self.value = value
 
 
-struct Decimal:
+struct Decimal(Copyable, Movable):
     var value: String
 
     def __init__(out self, value: String):
         self.value = value
 
 
-struct DateTime:
+struct DateTime(Copyable, Movable):
     var seconds: Int
     var nanos: Int
 
@@ -31,7 +31,7 @@ struct DateTime:
         self.nanos = nanos
 
 
-struct Duration:
+struct Duration(Copyable, Movable):
     var seconds: Int
     var nanos: Int
 
@@ -40,7 +40,7 @@ struct Duration:
         self.nanos = nanos
 
 
-struct RecordId:
+struct RecordId(Copyable, Movable):
     var table: Table
     var id: String
 
@@ -52,14 +52,14 @@ struct RecordId:
         return self.table.name + ":" + self.id
 
 
-struct FutureValue:
+struct FutureValue(Copyable, Movable):
     var body: String
 
     def __init__(out self, body: String):
         self.body = body
 
 
-struct FileRef:
+struct FileRef(Copyable, Movable):
     var bucket: String
     var key: String
 
@@ -68,21 +68,21 @@ struct FileRef:
         self.key = key
 
 
-struct BoundIncluded:
+struct BoundIncluded(Copyable, Movable):
     var value: String
 
     def __init__(out self, value: String):
         self.value = value
 
 
-struct BoundExcluded:
+struct BoundExcluded(Copyable, Movable):
     var value: String
 
     def __init__(out self, value: String):
         self.value = value
 
 
-struct RangeValue:
+struct RangeValue(Copyable, Movable):
     var begin_included: Optional[BoundIncluded]
     var begin_excluded: Optional[BoundExcluded]
     var end_included: Optional[BoundIncluded]
@@ -101,7 +101,7 @@ struct RangeValue:
         self.end_excluded = end_excluded
 
 
-struct GeometryPoint:
+struct GeometryPoint(Copyable, Movable):
     var longitude: Float64
     var latitude: Float64
 
@@ -110,57 +110,57 @@ struct GeometryPoint:
         self.latitude = latitude
 
 
-struct GeometryLine:
+struct GeometryLine(Copyable, Movable):
     var points: List[GeometryPoint]
 
     def __init__(out self, points: Optional[List[GeometryPoint]] = None):
         if points:
-            self.points = points.value()
+            self.points = points.value().copy()
         else:
             self.points = List[GeometryPoint]()
 
 
-struct GeometryPolygon:
+struct GeometryPolygon(Copyable, Movable):
     var lines: List[GeometryLine]
 
     def __init__(out self, lines: Optional[List[GeometryLine]] = None):
         if lines:
-            self.lines = lines.value()
+            self.lines = lines.value().copy()
         else:
             self.lines = List[GeometryLine]()
 
 
-struct GeometryMultiPoint:
+struct GeometryMultiPoint(Copyable, Movable):
     var points: List[GeometryPoint]
 
     def __init__(out self, points: Optional[List[GeometryPoint]] = None):
         if points:
-            self.points = points.value()
+            self.points = points.value().copy()
         else:
             self.points = List[GeometryPoint]()
 
 
-struct GeometryMultiLine:
+struct GeometryMultiLine(Copyable, Movable):
     var lines: List[GeometryLine]
 
     def __init__(out self, lines: Optional[List[GeometryLine]] = None):
         if lines:
-            self.lines = lines.value()
+            self.lines = lines.value().copy()
         else:
             self.lines = List[GeometryLine]()
 
 
-struct GeometryMultiPolygon:
+struct GeometryMultiPolygon(Copyable, Movable):
     var polygons: List[GeometryPolygon]
 
     def __init__(out self, polygons: Optional[List[GeometryPolygon]] = None):
         if polygons:
-            self.polygons = polygons.value()
+            self.polygons = polygons.value().copy()
         else:
             self.polygons = List[GeometryPolygon]()
 
 
-struct GeometryCollection:
+struct GeometryCollection(Copyable, Movable):
     var points: List[GeometryPoint]
     var lines: List[GeometryLine]
     var polygons: List[GeometryPolygon]
@@ -171,7 +171,7 @@ struct GeometryCollection:
         self.polygons = List[GeometryPolygon]()
 
 
-struct SurrealSet:
+struct SurrealSet(Copyable, Movable):
     var items: List[String]
 
     def __init__(out self):

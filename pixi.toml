@@ -13,13 +13,18 @@ version = "0.1.0"
 preview = ["pixi-build"]
 
 [tasks]
-check = "mojo build -I src src/surrealdb/__init__.mojo"
-test-unit = "mojo run -I src tests/unit/test_cbor.mojo && mojo run -I src tests/unit/test_rpc.mojo && mojo run -I src tests/unit/test_errors.mojo"
+check = "mkdir -p build && mojo package src/surrealdb -o build/surrealdb.mojopkg"
+test-unit = "mojo run -I src tests/unit/test_cbor.mojo && mojo run -I src tests/unit/test_json.mojo && mojo run -I src tests/unit/test_rpc.mojo && mojo run -I src tests/unit/test_errors.mojo && mojo run -I src tests/unit/test_engine.mojo && mojo run -I src tests/unit/test_query_builder.mojo && mojo run -I src tests/unit/test_value_encoder.mojo && mojo run -I src tests/unit/test_value_decoder.mojo && mojo run -I src tests/unit/test_events.mojo && mojo run -I src tests/unit/test_ws_frame.mojo"
 test-integration = "./scripts/run_integration.sh"
+test-integration-https = "./scripts/run_integration_https.sh"
 bench = "mojo run -I src tests/benchmarks/bench_cbor.mojo"
 fmt = "mojo format src tests"
 ci = { depends-on = ["check", "test-unit"] }
 
 [dependencies]
 mojo = ">=0.26.1.0,<0.26.2.0"
-lightbug_http = ">=0.26.1.2,<0.26.2.0"
+# OpenSSL provides libssl/libcrypto for the SDK's HTTPS transport. The
+# SDK uses external_call to bind the symbols at JIT/link time, so it
+# must be present in the pixi environment for both `mojo run` and
+# `mojo build`.
+openssl = ">=3.0,<4"

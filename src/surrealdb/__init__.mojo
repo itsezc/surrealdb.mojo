@@ -6,19 +6,25 @@ from .client import (
     SurrealClient,
     TransactionHandle,
 )
-from .cbor import CborCodec, CborTags, encode_none
+from .cbor import CborCodec, CborTags, CborValueDecoder, CborValueEncoder, DecodedValue, encode_none
+from .json import JsonCodec
 from .errors import (
+    SurrealError,
     SurrealErrorInfo,
     SurrealErrorKind,
     fail,
     fail_auth,
     fail_connection,
     fail_decode,
+    fail_engine,
+    fail_live,
     fail_protocol,
     fail_query,
     fail_rpc,
+    fail_serialization,
     fail_unsupported_feature,
 )
+from .events import EventLog, SurrealEvent, SurrealEventKind
 from .types import (
     ClientOptions,
     ConnectOptions,
@@ -26,10 +32,29 @@ from .types import (
     QueryResultChunk,
     ReconnectPolicy,
     RpcErrorObject,
+    RpcFormat,
     RpcRequest,
     RpcResponse,
 )
-from .query_builder import QueryBuilder
+from .query_builder import (
+    CreateBuilder,
+    DeleteBuilder,
+    InsertBuilder,
+    QueryBuilder,
+    SelectBuilder,
+    UpdateBuilder,
+    UpsertBuilder,
+)
+from .transport import (
+    ActiveEngine,
+    EngineCapabilities,
+    EngineType,
+    HttpTransport,
+    LiveNotificationRaw,
+    WebSocketTransport,
+)
+from .live import LiveNotification, LiveQuery
+from .auth import StaticCredentialProvider
 from .value import (
     BoundExcluded,
     BoundIncluded,
@@ -54,6 +79,6 @@ from .value import (
 
 
 comptime SDK_NAME = "surrealdb.mojo"
-comptime SDK_VERSION = "0.1.0"
+comptime SDK_VERSION = "0.2.0"
 comptime SURREALDB_COMPAT_MIN = "3.0.0"
 comptime SURREALDB_COMPAT_MAX_EXCLUSIVE = "4.0.0"
