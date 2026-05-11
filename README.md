@@ -10,24 +10,34 @@ dependencies.
 * CBOR-RPC (`application/cbor`) and JSON-RPC (`application/json`) over
   the same `/rpc` endpoint. Pick the wire format with
   `ConnectOptions.format = RpcFormat.CBOR | RpcFormat.JSON`.
-* `http://` connections to SurrealDB 3.x.
-* `https://` connections backed by OpenSSL: TLS 1.2 / 1.3 handshakes,
-  SNI for virtual-hosted endpoints, peer certificate verification
-  against the system root store by default, and a `tls_insecure` opt
-  out on `ConnectOptions` for self-signed dev fixtures.
+* All four transport schemes: `http://`, `https://`, `ws://`, `wss://`.
+  HTTP runs on a libc-socket layer with no third-party Mojo
+  dependencies. WebSocket is an RFC 6455 implementation on the same
+  socket layer. TLS for `https://` and `wss://` is backed by a thin
+  OpenSSL FFI with TLS 1.2 / 1.3 handshakes, SNI, and peer certificate
+  verification against the system root store by default. The
+  `tls_insecure` flag on `ConnectOptions` opts out for self-signed dev
+  fixtures.
+* Stateful WebSocket sessions, server-side transactions
+  (`begin_transaction()` / `txn.commit()` / `txn.cancel()`), and live
+  notification queueing (`pop_notification()`).
 * Pluggable engine model. `Engine` is a four-method trait
   (`round_trip`, `close`, `is_connected`, `capabilities`); the SDK
-  ships `HttpTransport` and a stubbed `WebSocketTransport`. Adding a
-  custom transport is a matter of implementing the trait and wiring it
-  into `ActiveEngine`.
+  ships `HttpTransport` and `WebSocketTransport`. Adding a custom
+  transport is a matter of implementing the trait and wiring it into
+  `ActiveEngine`.
 * `AsyncSurrealClient` and `SurrealClient` with `query`, `create`,
   `update`, `upsert`, `delete`, `insert`, `select`, `merge`, `patch`,
-  and `call`.
+  and `call`. WebSocket clients also get `signin`, `authenticate`,
+  `invalidate`, `begin_transaction`, `commit_transaction`, and
+  `cancel_transaction`. HTTP clients get `transaction_multi(stmts)`
+  for atomic multi-statement transactions that fit in one request.
 * Query builders: `SelectBuilder`, `CreateBuilder`, `UpdateBuilder`,
   `UpsertBuilder`, `DeleteBuilder`, `InsertBuilder`. The older
   `QueryBuilder` is kept for backwards compatibility.
 * Basic and Bearer authentication via the `access_token` field on
-  `ConnectOptions`.
+  `ConnectOptions`. WebSocket sessions can also authenticate via the
+  `signin` RPC.
 * CBOR encoders and decoders for the SurrealDB tagged value types:
   `RecordId`, `Uuid`, `DateTime`, `Duration`, `Decimal`, the geometry
   family, ranges, files, and sets.
@@ -39,12 +49,10 @@ dependencies.
 
 ## Roadmap
 
-* WebSocket transport (`ws://` and `wss://`).
-* Live queries, server-side sessions, and server-side transactions
-  (depend on the WebSocket transport).
 * A dedicated API for passing arbitrary CBOR bindings to `query()`.
   Today only the default `"{}"` is supported, which the SDK encodes as
-  an empty CBOR map.
+  an empty CBOR map. JSON-RPC bindings accept raw JSON strings via
+  `bindings_json`.
 
 ## Install
 
@@ -241,6 +249,65 @@ the API endpoint). The client checks these flags before issuing
 requests, so an HTTP-only engine reports `live_queries=False` and the
 SDK raises `UnsupportedFeatureError` instead of sending a request the
 server would reject.
+
+## WebSocket and transactions
+
+WebSocket connections work the same way as HTTP from the caller side
+but unlock the stateful features SurrealDB offers: authenticated
+sessions, server-side transactions that span multiple requests, and
+live-query notifications delivered out-of-band.
+
+```mojo
+from surrealdb import AsyncSurrealClient, CborCodec, ConnectOptions
+from std.collections import Optional, List
+
+
+def main():
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        "ws://localhost:8000/rpc",
+        ConnectOptions(
+            namespace=Optional(String("test")),
+            database=Optional(String("test")),
+        ),
+    )
+
+    # Authenticate via the `signin` RPC. The credentials map is encoded
+    # as a CBOR object {"user": "root", "pass": "root"}.
+    var codec = CborCodec()
+    var pairs = List[Tuple[String, List[UInt8]]]()
+    pairs.append(Tuple(String("user"), codec.encode_text("root")))
+    pairs.append(Tuple(String("pass"), codec.encode_text("root")))
+    _ = client.signin(codec.encode_map(pairs))
+    client.use("test", "test")
+
+    # Session-based transaction: BEGIN, do work, COMMIT.
+    var txn = client.begin_transaction()
+    _ = txn.query("CREATE person:alice SET age = 30;")
+    _ = txn.query("CREATE person:bob   SET age = 31;")
+    txn.commit()
+```
+
+For HTTPS / WSS endpoints, build with the `-D HTTPS=1` flag described
+in the [HTTPS](#https) section. `wss://` URLs route through the same
+OpenSSL FFI as `https://`.
+
+For HTTP clients that don't have a stateful session, the SDK exposes
+`transaction_multi(stmts)`, which wraps the supplied statements in
+`BEGIN TRANSACTION;` / `COMMIT TRANSACTION;` and sends them as a
+single atomic query:
+
+```mojo
+var stmts = List[String]()
+stmts.append("CREATE car:a SET wheels = 4;")
+stmts.append("CREATE car:b SET wheels = 4;")
+var resp = client.transaction_multi(stmts)
+```
+
+Live query notifications arrive on the WebSocket out of band. The
+transport queues them as they come in; pull them out with
+`pop_notification(query_id)` (filter by id) or
+`pop_any_notification()` (FIFO across all queries).
 
 ## Authentication
 

@@ -400,6 +400,22 @@ struct CborCodec(Copyable, Movable):
         var b = self._slice(payload, start, stop)
         return String(unsafe_from_utf8=Span(b))
 
+    def _try_render_record_id(self, payload: List[UInt8], at: Int) -> Optional[String]:
+        """Tag-8 inner is a 2-element array [table, id]. Returns
+        `"table:id"` when the inner is well-formed, None otherwise."""
+        var head = self._read_head(payload, at)
+        if head[0] != 4 or head[2] < 2:
+            return None
+        var cursor = head[3]
+        var table = self._decode_text_item(payload, cursor)
+        if len(table) == 0:
+            return None
+        var id_at = self._item_end(payload, cursor)
+        var id = self._decode_text_item(payload, id_at)
+        if len(id) == 0:
+            return None
+        return Optional(table + ":" + id)
+
     def _decode_int_item(self, payload: List[UInt8], at: Int) -> Optional[Int]:
         var head = self._read_head(payload, at)
         if head[0] == 0:
@@ -489,6 +505,24 @@ struct CborCodec(Copyable, Movable):
             out += "}"
             return Tuple(out^, end)
         if major == 6:
+            # Render well-known SurrealDB tags in their natural SurrealQL
+            # form rather than the raw `tag(N, <inner>)` shape.
+            if value == CborTags.RECORD_ID:
+                var rid = self._try_render_record_id(payload, cursor)
+                if rid:
+                    return Tuple(rid.value(), self._item_end(payload, cursor))
+            if value == CborTags.NONE:
+                return Tuple(String("NONE"), self._item_end(payload, cursor))
+            if (
+                value == CborTags.UUID_STRING
+                or value == CborTags.DECIMAL_STRING
+                or value == CborTags.DURATION_STRING
+                or value == CborTags.TABLE
+            ):
+                # These tags wrap a plain string; render that without the
+                # surrounding `tag(N, "...")` noise.
+                var inner = self._decode_value_at(payload, cursor)
+                return Tuple(inner[0], inner[1])
             var inner = self._decode_value_at(payload, cursor)
             return Tuple(String("tag(" + String(value) + ", " + inner[0] + ")"), inner[1])
         if major == 7:

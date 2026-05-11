@@ -7,11 +7,8 @@ from .methods import RpcMethod
 
 
 struct RequestBuilder(Copyable, Movable):
-    """Builds `RpcRequest` envelopes whose `params` items are pre-encoded
-    in the chosen wire format (CBOR by default, JSON when constructed with
-    `format="json"`). Switching format swaps the per-value encoder so the
-    same builder API produces wire-correct bytes for either protocol.
-    """
+    """`params` items are pre-encoded in `format`. Both codecs are held
+    on the builder so dispatch is a runtime switch."""
 
     var next_id: Int
     var cbor: CborCodec
@@ -28,8 +25,6 @@ struct RequestBuilder(Copyable, Movable):
         var id = String(self.next_id)
         self.next_id += 1
         return id
-
-    # --- value encoders that dispatch on the active format ---------------
 
     fn _is_json(self) -> Bool:
         return self.format == "json"
@@ -50,7 +45,7 @@ struct RequestBuilder(Copyable, Movable):
         return self.cbor.encode_null()
 
     def _empty_object(self) -> List[UInt8]:
-        """Empty map/object literal. CBOR -> `0xA0`. JSON -> `{}`."""
+        # CBOR empty map = 0xA0; JSON = "{}".
         if self._is_json():
             return self.json.encode_empty_object()
         var out = List[UInt8]()
@@ -59,7 +54,6 @@ struct RequestBuilder(Copyable, Movable):
 
     def _array(self, var items: List[List[UInt8]]) -> List[UInt8]:
         if self._is_json():
-            # Splice the pre-encoded JSON items into a `[...]` literal.
             var out = List[UInt8]()
             out.append(UInt8(0x5B))  # [
             for i in range(len(items)):
@@ -70,8 +64,6 @@ struct RequestBuilder(Copyable, Movable):
             out.append(UInt8(0x5D))  # ]
             return out^
         return self.cbor.encode_array(items^)
-
-    # --- request envelope helpers ---------------------------------------
 
     def make(
         mut self,
@@ -114,11 +106,8 @@ struct RequestBuilder(Copyable, Movable):
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self._text(query))
-        # SurrealDB expects the second param to be a (CBOR or JSON) object
-        # of bindings. The default "{}" maps to the format-native empty
-        # object literal. Arbitrary bindings will get a typed entrypoint
-        # in v1.x; for now we splice user-supplied text through as JSON
-        # only when running over JSON-RPC.
+        # Bindings is an object on the wire. Default "{}" -> native empty
+        # object; otherwise pass through (JSON only for now).
         if bindings_json == "{}":
             params.append(self._empty_object())
         elif self._is_json():

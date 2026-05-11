@@ -6,14 +6,8 @@ from .engine_trait import EngineCapabilities
 
 
 struct HttpTransport(Copyable, Movable):
-    """HTTP/1.1 engine for the SurrealDB `/rpc` endpoint.
-
-    The transport is codec-agnostic at the wire level: it ships the
-    request body to the server and returns the response bytes. The
-    only codec-specific knobs are the `Content-Type` and `Accept`
-    headers, which the SDK selects via `format` (one of `"cbor"` or
-    `"json"`).
-    """
+    """One-shot HTTP/1.1 engine. `format` only picks the Content-Type /
+    Accept headers; the body is whatever the codec produced."""
 
     var endpoint: String
     var auth_header: Optional[String]

@@ -5,7 +5,6 @@ from memory import UnsafePointer
 from ..errors import fail_connection
 
 
-# AF_INET = 2 on Linux and macOS; SOCK_STREAM = 1.
 comptime _AF_INET: Int32 = 2
 comptime _SOCK_STREAM: Int32 = 1
 comptime _SOL_SOCKET_LINUX: Int32 = 1
@@ -17,7 +16,6 @@ comptime _SO_SNDTIMEO_MACOS: Int32 = 0x1005
 
 
 def _parse_ipv4(host: String) -> Optional[Tuple[UInt8, UInt8, UInt8, UInt8]]:
-    """Best-effort IPv4 dotted-quad parser. Returns None on any failure."""
     var parts = List[String]()
     var cur = String("")
     for i in range(len(host)):
@@ -48,12 +46,6 @@ def _parse_ipv4(host: String) -> Optional[Tuple[UInt8, UInt8, UInt8, UInt8]]:
 
 
 def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
-    """Resolve `host` to an IPv4 tuple.
-
-    Handles `localhost` and dotted-quad literals inline. For any other
-    hostname, calls `getaddrinfo(3)` and walks the returned linked list to
-    extract the first IPv4 `sockaddr_in`.
-    """
     if host == "localhost":
         return Tuple(UInt8(127), UInt8(0), UInt8(0), UInt8(1))
 
@@ -82,10 +74,12 @@ def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
     if rc != 0 or result_addr == 0:
         fail_connection("dns resolution failed for host: " + host)
 
-    var ai_addr_offset = 24  # Linux: ai_addr after the 24-byte head.
+    # addrinfo layout differs: Linux puts ai_addr at offset 24, macOS puts
+    # ai_canonname there and pushes ai_addr to 32.
+    var ai_addr_offset = 24
     @parameter
     if CompilationTarget.is_macos():
-        ai_addr_offset = 32  # macOS: ai_canonname comes first, then ai_addr.
+        ai_addr_offset = 32
 
     var node_addr = result_addr
     while node_addr != 0:
@@ -93,7 +87,7 @@ def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
         var node = UnsafePointer(to=node_anchor).bitcast[UInt8]() + (
             node_addr - Int(UnsafePointer(to=node_anchor))
         )
-        var family = Int(node.bitcast[Int32]()[1])  # ai_family at offset 4
+        var family = Int(node.bitcast[Int32]()[1])  # ai_family
         if family == Int(_AF_INET):
             var addr_word_anchor: Int = 0
             var addr_word_ptr = node + ai_addr_offset
@@ -121,11 +115,11 @@ fn _build_sockaddr_in(
     ip: Tuple[UInt8, UInt8, UInt8, UInt8],
     port: UInt16,
 ) -> List[UInt8]:
-    """Build a 16-byte sockaddr_in for the given IPv4 + port."""
     var buf = List[UInt8](capacity=16)
     for _ in range(16):
         buf.append(UInt8(0))
 
+    # macOS: sin_len then sin_family (1 byte each). Linux: sin_family as LE u16.
     @parameter
     if CompilationTarget.is_macos():
         buf[0] = UInt8(16)
@@ -134,8 +128,7 @@ fn _build_sockaddr_in(
         buf[0] = UInt8(2)
         buf[1] = UInt8(0)
 
-    # port — network byte order (big-endian)
-    buf[2] = UInt8((Int(port) >> 8) & 0xFF)
+    buf[2] = UInt8((Int(port) >> 8) & 0xFF)  # network byte order
     buf[3] = UInt8(Int(port) & 0xFF)
 
     buf[4] = ip[0]
@@ -147,7 +140,6 @@ fn _build_sockaddr_in(
 
 
 fn _set_timeout(fd: Int32, optname: Int32, seconds: Int):
-    """Apply SO_RCVTIMEO / SO_SNDTIMEO via setsockopt(2)."""
     var sol_socket = _SOL_SOCKET_LINUX
     @parameter
     if CompilationTarget.is_macos():
@@ -166,74 +158,91 @@ fn _set_timeout(fd: Int32, optname: Int32, seconds: Int):
     )
 
 
+def tcp_connect_fd(host: String, port: UInt16, timeout_seconds: Int = 30) -> Int32:
+    """Connect to host:port and return the raw fd. Caller owns it."""
+    var fd = external_call["socket", Int32](_AF_INET, _SOCK_STREAM, Int32(0))
+    if fd < 0:
+        fail_connection("socket() failed")
+
+    var ip = _resolve_ipv4(host)
+    var sa = _build_sockaddr_in(ip, port)
+
+    var rc = external_call["connect", Int32](
+        fd, sa.unsafe_ptr(), Int32(16)
+    )
+    if rc != 0:
+        _ = external_call["close", Int32](fd)
+        fail_connection(
+            "tcp connect failed to " + host + ":" + String(port)
+        )
+
+    if timeout_seconds > 0:
+        var rcv = _SO_RCVTIMEO_LINUX
+        var snd = _SO_SNDTIMEO_LINUX
+        @parameter
+        if CompilationTarget.is_macos():
+            rcv = _SO_RCVTIMEO_MACOS
+            snd = _SO_SNDTIMEO_MACOS
+        _set_timeout(fd, rcv, timeout_seconds)
+        _set_timeout(fd, snd, timeout_seconds)
+
+    return fd
+
+
+def tcp_write_all(fd: Int32, data: Span[UInt8]):
+    var total = 0
+    var n = len(data)
+    while total < n:
+        var sent = external_call["send", Int64](
+            fd,
+            data.unsafe_ptr() + total,
+            Int64(n - total),
+            Int32(0),
+        )
+        if sent <= 0:
+            fail_connection("tcp send failed")
+        total += Int(sent)
+
+
+def tcp_read_some(fd: Int32, mut buf: List[UInt8], max_bytes: Int) -> Int:
+    """Returns 0 on EOF."""
+    var tmp = List[UInt8](capacity=max_bytes)
+    for _ in range(max_bytes):
+        tmp.append(UInt8(0))
+    var got = external_call["recv", Int64](
+        fd, tmp.unsafe_ptr(), Int64(max_bytes), Int32(0)
+    )
+    if got < 0:
+        fail_connection("tcp recv failed")
+    var n = Int(got)
+    for i in range(n):
+        buf.append(tmp[i])
+    return n
+
+
+fn tcp_close(fd: Int32):
+    if fd >= 0:
+        _ = external_call["close", Int32](fd)
+
+
 struct TcpSocket(Movable):
     var fd: Int32
 
     def __init__(out self, host: String, port: UInt16, timeout_seconds: Int = 30):
-        var fd = external_call["socket", Int32](_AF_INET, _SOCK_STREAM, Int32(0))
-        if fd < 0:
-            fail_connection("socket() failed")
-        self.fd = fd
-
-        var ip = _resolve_ipv4(host)
-
-        var sa = _build_sockaddr_in(ip, port)
-
-        var rc = external_call["connect", Int32](
-            fd, sa.unsafe_ptr(), Int32(16)
-        )
-        if rc != 0:
-            _ = external_call["close", Int32](fd)
-            fail_connection(
-                "tcp connect failed to " + host + ":" + String(port)
-            )
-
-        if timeout_seconds > 0:
-            var rcv = _SO_RCVTIMEO_LINUX
-            var snd = _SO_SNDTIMEO_LINUX
-            @parameter
-            if CompilationTarget.is_macos():
-                rcv = _SO_RCVTIMEO_MACOS
-                snd = _SO_SNDTIMEO_MACOS
-            _set_timeout(fd, rcv, timeout_seconds)
-            _set_timeout(fd, snd, timeout_seconds)
+        self.fd = tcp_connect_fd(host, port, timeout_seconds=timeout_seconds)
 
     fn __moveinit__(out self, deinit existing: Self):
         self.fd = existing.fd
 
     def write_all(mut self, data: Span[UInt8]):
-        var total = 0
-        var n = len(data)
-        while total < n:
-            var sent = external_call["send", Int64](
-                self.fd,
-                data.unsafe_ptr() + total,
-                Int64(n - total),
-                Int32(0),
-            )
-            if sent <= 0:
-                fail_connection("tcp send failed")
-            total += Int(sent)
+        tcp_write_all(self.fd, data)
 
     def read_some(mut self, mut buf: List[UInt8], max_bytes: Int) -> Int:
-        var tmp = List[UInt8](capacity=max_bytes)
-        for _ in range(max_bytes):
-            tmp.append(UInt8(0))
-        var got = external_call["recv", Int64](
-            self.fd, tmp.unsafe_ptr(), Int64(max_bytes), Int32(0)
-        )
-        if got < 0:
-            fail_connection("tcp recv failed")
-        var n = Int(got)
-        for i in range(n):
-            buf.append(tmp[i])
-        return n
+        return tcp_read_some(self.fd, buf, max_bytes)
 
     fn close(mut self):
-        if self.fd >= 0:
-            _ = external_call["close", Int32](self.fd)
-            self.fd = Int32(-1)
+        tcp_close(self.fd)
+        self.fd = Int32(-1)
 
     fn __del__(deinit self):
-        if self.fd >= 0:
-            _ = external_call["close", Int32](self.fd)
+        tcp_close(self.fd)

@@ -79,5 +79,48 @@ def test_encode_null_helper():
     assert_equal(n[0], UInt8(0xF6))
 
 
+def test_decode_renders_record_id_as_table_colon_id():
+    """tag(8, ["car", "a"]) should render as `car:a`, not the raw tag form."""
+    var codec = CborCodec()
+    var payload = List[UInt8]()
+    payload.append(UInt8(0xC8))  # tag 8 (RECORD_ID)
+    payload.append(UInt8(0x82))  # array of 2
+    payload.append(UInt8(0x63))  # text(3)
+    payload.append(UInt8(0x63))  # 'c'
+    payload.append(UInt8(0x61))  # 'a'
+    payload.append(UInt8(0x72))  # 'r'
+    payload.append(UInt8(0x61))  # text(1)
+    payload.append(UInt8(0x61))  # 'a'
+    var s = codec.decode_value_to_string(payload)
+    assert_equal(s, "car:a")
+
+
+def test_decode_renders_none_tag_as_keyword():
+    """SurrealDB's tag(6, null) is the NONE marker; render it as NONE."""
+    var codec = CborCodec()
+    var payload = List[UInt8]()
+    payload.append(UInt8(0xC6))  # tag 6 (NONE)
+    payload.append(UInt8(0xF6))  # null
+    assert_equal(codec.decode_value_to_string(payload), "NONE")
+
+
+def test_decode_renders_uuid_tag_as_inner_string():
+    """tag(9, "deadbeef") should render as just the inner string."""
+    var codec = CborCodec()
+    var payload = List[UInt8]()
+    payload.append(UInt8(0xC9))  # tag 9 (UUID_STRING)
+    payload.append(UInt8(0x68))  # text(8)
+    payload.append(UInt8(0x64))  # 'd'
+    payload.append(UInt8(0x65))  # 'e'
+    payload.append(UInt8(0x61))  # 'a'
+    payload.append(UInt8(0x64))  # 'd'
+    payload.append(UInt8(0x62))  # 'b'
+    payload.append(UInt8(0x65))  # 'e'
+    payload.append(UInt8(0x65))  # 'e'
+    payload.append(UInt8(0x66))  # 'f'
+    var s = codec.decode_value_to_string(payload)
+    assert_equal(s, '"deadbeef"')
+
+
 def main():
     TestSuite.discover_tests[__functions_in_module()]().run()

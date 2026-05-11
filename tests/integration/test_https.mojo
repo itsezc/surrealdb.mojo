@@ -1,7 +1,7 @@
 from std.testing import TestSuite, assert_true
-from std.collections import Optional
+from std.collections import Optional, List
 
-from surrealdb import AsyncSurrealClient, ConnectOptions
+from surrealdb import AsyncSurrealClient, CborCodec, ConnectOptions
 
 
 # HTTPS integration tests need a SurrealDB instance running on
@@ -54,6 +54,30 @@ def test_https_query_returns_ok():
             tls_insecure=True,
         ),
     )
+    var resp = client.query("RETURN 1 + 1;")
+    assert_true(resp.is_ok())
+
+
+def test_wss_signin_and_query():
+    """End-to-end wss:// flow: TLS handshake, WebSocket upgrade over TLS,
+    signin via the WS session, and a basic query."""
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        "wss://localhost:8443/rpc",
+        ConnectOptions(
+            namespace=Optional(String("test")),
+            database=Optional(String("test")),
+            tls_insecure=True,
+        ),
+    )
+    var codec = CborCodec()
+    var pairs = List[Tuple[String, List[UInt8]]]()
+    pairs.append(Tuple(String("user"), codec.encode_text("root")))
+    pairs.append(Tuple(String("pass"), codec.encode_text("root")))
+    var auth = client.signin(codec.encode_map(pairs))
+    assert_true(auth.is_ok())
+    client.use("test", "test")
+
     var resp = client.query("RETURN 1 + 1;")
     assert_true(resp.is_ok())
 

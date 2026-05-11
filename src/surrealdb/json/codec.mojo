@@ -1,15 +1,7 @@
-"""JSON-RPC codec for the SurrealDB `/rpc` endpoint.
-
-Mirrors the surface of `surrealdb.cbor.CborCodec` so the RPC layer can
-switch wire formats by swapping the codec. The codec produces and
-parses just enough JSON to handle the SurrealDB v2-style RPC envelope:
-
-    { "id": "1", "method": "query", "params": [...], "session": "...", "txn": "..." }
-    { "id": "1", "result": <value>, "error": { "code": ..., "message": "..." } }
-
-Values stored in `RpcRequest.params` are pre-encoded JSON byte sequences
-(the request envelope splices them in verbatim, separated by commas).
-"""
+# Drop-in JSON counterpart of CborCodec. RpcRequest.params items are
+# pre-encoded JSON bytes; encode_rpc_request splices them into the
+# `params` array verbatim. Decoder is shallow: top-level id/result/error
+# only.
 
 from std.collections import List, Optional
 
@@ -22,7 +14,6 @@ fn _append_bytes(mut buf: List[UInt8], s: String):
 
 
 fn _escape_into(mut buf: List[UInt8], s: String):
-    """Append a JSON string literal (`"..."`) with the necessary escapes."""
     buf.append(UInt8(0x22))  # opening quote
     for i in range(len(s)):
         var c = s[i:i + 1]
@@ -48,21 +39,18 @@ fn _escape_into(mut buf: List[UInt8], s: String):
 
 
 def encode_string_literal(s: String) -> List[UInt8]:
-    """Public helper: encode an arbitrary string as a JSON string literal."""
     var out = List[UInt8]()
     _escape_into(out, s)
     return out^
 
 
 def encode_int_literal(n: Int) -> List[UInt8]:
-    """Public helper: encode an integer as a JSON number literal."""
     var out = List[UInt8]()
     _append_bytes(out, String(n))
     return out^
 
 
 struct JsonCodec(Copyable, Movable):
-    """Encodes and decodes SurrealDB RPC envelopes as JSON."""
 
     def __init__(out self):
         pass
@@ -94,8 +82,7 @@ struct JsonCodec(Copyable, Movable):
         return out^
 
     def encode_raw(self, raw_json: String) -> List[UInt8]:
-        """Splice a pre-formed JSON fragment (e.g. an object literal supplied
-        by the user) into the request."""
+        """Splices a pre-formed JSON fragment in as-is."""
         var out = List[UInt8]()
         _append_bytes(out, raw_json)
         return out^
@@ -132,13 +119,8 @@ struct JsonCodec(Copyable, Movable):
     # ----- response envelope ---------------------------------------------
 
     def decode_rpc_response(self, payload: List[UInt8]) -> RpcResponse:
-        """Best-effort parser for `{"id":..., "result":..., "error":...}`.
-
-        The parser stays shallow: it walks the top-level object and
-        captures the `id`, `error.code`, and `error.message` fields. The
-        full `result` is retained as raw bytes and re-rendered into the
-        `result` string field for callers that expect a text view.
-        """
+        """Top-level walk only: captures id, error.code, error.message;
+        keeps the raw `result` bytes and also stores them as text."""
         var response = RpcResponse(result_raw=payload.copy())
         if len(payload) == 0:
             response.result = Optional(String("null"))
@@ -171,8 +153,6 @@ struct JsonCodec(Copyable, Movable):
                     var id_pair = _parse_string(s, value_start)
                     response.id = Optional(id_pair[0])
             elif key == "result":
-                # Stash the raw result bytes so the caller can decode
-                # whatever shape lives inside.
                 var bytes = List[UInt8]()
                 for k in range(value_start, value_end):
                     bytes.append(payload[k])

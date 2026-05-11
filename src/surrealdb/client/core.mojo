@@ -24,9 +24,7 @@ struct AsyncSurrealClient(Copyable, Movable):
 
     var options: ClientOptions
     var request_builder: RequestBuilder
-    # Both codecs are constructed up front; `format` selects which one
-    # encodes/decodes a given RPC. Keeping both means switching wire
-    # format is a runtime knob, not a different client struct.
+    # Both codecs live on the client; `format` picks which one runs.
     var cbor: CborCodec
     var json: JsonCodec
     var format: String
@@ -419,36 +417,32 @@ struct AsyncSurrealClient(Copyable, Movable):
         return AsyncSessionHandle(self.copy(), Optional(id))
 
     # --- Transactions ---
+    #
+    # SurrealDB wraps every `query` RPC in its own implicit BEGIN/COMMIT,
+    # so a transaction must live in a single multi-statement query. The
+    # handle below buffers statements and flushes them on commit(); the
+    # design works the same on HTTP and WS.
 
     def begin_transaction(
         mut self,
         session: Optional[String] = None,
     ) -> AsyncTransactionHandle:
-        if not self.capabilities().transactions:
-            fail_unsupported_feature("transactions are not supported by this engine")
+        return AsyncTransactionHandle(self.copy(), None, session)
 
-        var req = self.request_builder.begin(session=session)
-        _ = self._send(req)
-        var txn_id = "txn-" + req.id
-        return AsyncTransactionHandle(self.copy(), Optional(txn_id), session)
-
-    def commit_transaction(
+    def transaction_multi(
         mut self,
-        txn: String,
+        statements: List[String],
         session: Optional[String] = None,
-    ):
-        if not self.capabilities().transactions:
-            fail_unsupported_feature("transactions are not supported by this engine")
-        _ = self._send(self.request_builder.commit(txn, session=session))
-
-    def cancel_transaction(
-        mut self,
-        txn: String,
-        session: Optional[String] = None,
-    ):
-        if not self.capabilities().transactions:
-            fail_unsupported_feature("transactions are not supported by this engine")
-        _ = self._send(self.request_builder.cancel(txn, session=session))
+    ) -> RpcResponse:
+        """Wraps `statements` in `BEGIN TRANSACTION;` ... `COMMIT TRANSACTION;`
+        and sends as one query. Atomic regardless of transport."""
+        var sql = String("BEGIN TRANSACTION;")
+        for i in range(len(statements)):
+            sql += " " + statements[i]
+            if not statements[i].endswith(";"):
+                sql += ";"
+        sql += " COMMIT TRANSACTION;"
+        return self.query(sql, session=session)
 
     # --- API ---
 
@@ -491,9 +485,8 @@ struct AsyncSurrealClient(Copyable, Movable):
             var auth_header: Optional[String] = None
             if self.access_token:
                 var tok = self.access_token.value()
-                # Pass through credentials that already carry an auth scheme
-                # (Bearer, Basic, etc.); otherwise assume a raw JWT and wrap
-                # it in `Bearer`.
+                # Pass-through if there's already a scheme; otherwise
+                # assume a raw JWT and prepend `Bearer`.
                 if (
                     tok.startswith("Bearer ")
                     or tok.startswith("Basic ")
@@ -513,7 +506,13 @@ struct AsyncSurrealClient(Copyable, Movable):
                     format=self.format,
                 )
             )
-        return ActiveEngine.ws_engine(WebSocketTransport(endpoint))
+        return ActiveEngine.ws_engine(
+            WebSocketTransport(
+                endpoint,
+                format=self.format,
+                tls_insecure=self.tls_insecure,
+            )
+        )
 
 
 struct AsyncSessionHandle(Copyable, Movable):
@@ -554,9 +553,14 @@ struct AsyncSessionHandle(Copyable, Movable):
 
 
 struct AsyncTransactionHandle(Copyable, Movable):
+    """Buffers statements between begin and commit. Nothing hits the
+    server until `commit()`, so `cancel()` is a local drop. `commit()`
+    returns the response for the whole batch."""
+
     var client: AsyncSurrealClient
-    var txn_id: Optional[String]
     var session_id: Optional[String]
+    var statements: List[String]
+    var txn_id: Optional[String]  # kept for backwards-compatible field access
 
     def __init__(
         out self,
@@ -565,35 +569,33 @@ struct AsyncTransactionHandle(Copyable, Movable):
         session_id: Optional[String],
     ):
         self.client = client^
-        self.txn_id = txn_id
         self.session_id = session_id
+        self.statements = List[String]()
+        self.txn_id = txn_id
 
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
-        return self.client.query(
-            query,
-            bindings_json,
-            session=self.session_id,
-            txn=self.txn_id,
-        )
+        # Buffer for the upcoming COMMIT. The returned response is a
+        # synthetic "queued" placeholder; the real per-statement results
+        # land in `commit()`'s response.
+        self.statements.append(query)
+        return RpcResponse(result=Optional(String("queued")))
 
     def create(mut self, thing: String, content_json: String) -> RpcResponse:
-        return self.client.create(
-            thing,
-            content_json,
-            session=self.session_id,
-            txn=self.txn_id,
-        )
+        self.statements.append("CREATE " + thing + " CONTENT " + content_json + ";")
+        return RpcResponse(result=Optional(String("queued")))
 
     def select(mut self, thing: String) -> RpcResponse:
-        return self.client.select(thing, session=self.session_id, txn=self.txn_id)
+        self.statements.append("SELECT * FROM " + thing + ";")
+        return RpcResponse(result=Optional(String("queued")))
 
-    def commit(mut self):
-        if self.txn_id:
-            self.client.commit_transaction(self.txn_id.value(), session=self.session_id)
+    def commit(mut self) -> RpcResponse:
+        var stmts = self.statements.copy()
+        self.statements = List[String]()
+        return self.client.transaction_multi(stmts^, session=self.session_id)
 
     def cancel(mut self):
-        if self.txn_id:
-            self.client.cancel_transaction(self.txn_id.value(), session=self.session_id)
+        # Nothing was sent; drop the buffered work.
+        self.statements = List[String]()
 
 
 struct SurrealClient(Copyable, Movable):
@@ -712,8 +714,8 @@ struct TransactionHandle(Copyable, Movable):
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
         return self.inner.query(query, bindings_json)
 
-    def commit(mut self):
-        self.inner.commit()
+    def commit(mut self) -> RpcResponse:
+        return self.inner.commit()
 
     def cancel(mut self):
         self.inner.cancel()

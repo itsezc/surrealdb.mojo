@@ -19,14 +19,8 @@ struct HttpUrl(Copyable, Movable):
 
 
 def parse_http_url(url: String) -> HttpUrl:
-    """Parse `http://host[:port]/path` and `https://host[:port]/path` URLs.
-
-    HTTPS is only usable when the consumer built the binary with
-    `-D HTTPS=1` and linked against OpenSSL. `https://` URLs parse
-    successfully on every build so that the routing decision can live
-    in `http_post_cbor`, which raises a clearer error if HTTPS isn't
-    available.
-    """
+    """Both schemes parse on every build; the HTTPS-not-built error is
+    raised later in `http_post_cbor` for a clearer message."""
     var rest: String
     var scheme: String
     var default_port: UInt16
@@ -42,7 +36,6 @@ def parse_http_url(url: String) -> HttpUrl:
         fail_connection("unsupported url scheme (expected http:// or https://): " + url)
         return HttpUrl("", "", UInt16(0), "")
 
-    # Split host[:port] from path.
     var slash = -1
     for i in range(len(rest)):
         if rest[i:i + 1] == "/":
@@ -58,7 +51,6 @@ def parse_http_url(url: String) -> HttpUrl:
         hostport = String(rest[0:slash])
         path = String(rest[slash:len(rest)])
 
-    # Split host and port.
     var colon = -1
     for i in range(len(hostport)):
         if hostport[i:i + 1] == ":":
@@ -99,7 +91,7 @@ def _find_double_crlf(buf: List[UInt8]) -> Int:
 
 
 def _parse_status_line(line: String) -> Int:
-    """Parse `HTTP/1.x <status> <reason>` and return the status code, or -1."""
+    # `HTTP/1.x <status> <reason>` -> status, or -1 on garbage.
     var sp1 = -1
     for i in range(len(line)):
         if line[i:i + 1] == " ":
@@ -122,7 +114,7 @@ def _parse_status_line(line: String) -> Int:
 
 
 def _header_value(headers: String, name_lower: String) -> Optional[String]:
-    """Case-insensitive lookup of an HTTP header value in a CRLF-joined block."""
+    """`name_lower` must already be lowercase."""
     var i = 0
     while i < len(headers):
         var eol = -1
@@ -142,7 +134,6 @@ def _header_value(headers: String, name_lower: String) -> Optional[String]:
             var key = String(line[0:colon]).lower()
             if key == name_lower:
                 var v = String(line[colon + 1:len(line)])
-                # strip leading spaces
                 var start = 0
                 while start < len(v) and v[start:start + 1] == " ":
                     start += 1
@@ -278,17 +269,7 @@ def http_post_cbor(
     tls_insecure: Bool = False,
     content_type: String = "application/cbor",
 ) -> Tuple[Int, List[UInt8]]:
-    """Send a POST with an application/cbor body and parse the response.
-
-    Uses Connection: close + Content-Length framing, which is what the
-    SurrealDB RPC endpoint returns. Transfer-Encoding: chunked isn't
-    handled.
-
-    For `https://` URLs the body is routed through `_drive_tls`, which
-    requires the binary to be built with `-D HTTPS=1` and linked against
-    OpenSSL. For plain `http://` URLs the request goes over a raw TCP
-    socket with no extra dependencies.
-    """
+    """Connection: close + Content-Length framing only. No chunked encoding."""
     var timeout_s = timeout_ms // 1000
     if timeout_s < 1:
         timeout_s = 1
@@ -322,7 +303,6 @@ def http_post_cbor(
         status_bytes.append(raw[i])
     var status = _parse_status_line(String(unsafe_from_utf8=Span(status_bytes)))
 
-    # Look up Content-Length to know how many body bytes to slice.
     var head_block = List[UInt8](capacity=header_end)
     for i in range(header_end - 4):
         head_block.append(raw[i])
