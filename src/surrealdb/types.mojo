@@ -91,7 +91,7 @@ struct RpcRequest(Copyable, Movable):
             self.has_params = False
 
 
-struct RpcErrorObject(Copyable, Movable):
+struct RpcErrorObject(Copyable, Movable, ImplicitlyCopyable):
     var code: Int
     var message: String
 
@@ -189,7 +189,7 @@ struct HeaderMap(Copyable, Movable):
     def set(mut self, key: String, value: String):
         self.values[key] = value
 
-    def get(self, key: String) -> Optional[String]:
+    def get(self, key: String) raises -> Optional[String]:
         if key in self.values:
             return self.values[key]
         return None

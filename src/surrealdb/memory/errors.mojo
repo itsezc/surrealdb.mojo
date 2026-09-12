@@ -20,7 +20,7 @@ struct SpectronErrorKind:
     comptime TRANSPORT = "SpectronTransportError"
 
 
-fn kind_for_status(status: Int) -> String:
+def kind_for_status(status: Int) -> String:
     if status == 401:
         return SpectronErrorKind.AUTH
     if status == 403:
@@ -79,11 +79,11 @@ def raise_for_status(
     message: String,
     trace_id: Optional[String] = None,
     body: String = "",
-):
+) raises:
     var err = SpectronApiError(status, message, trace_id, body)
     var rendered = err.to_string()
     raise Error(rendered)
 
 
-def fail_transport(message: String):
+def fail_transport(message: String) raises:
     raise Error(SpectronErrorKind.TRANSPORT + "(-1): " + message)

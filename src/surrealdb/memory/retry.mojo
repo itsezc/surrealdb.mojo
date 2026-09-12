@@ -10,7 +10,8 @@
 # hex, matching the TypeScript reference SDK byte-for-byte.
 
 from std.collections import List
-from time import perf_counter_ns, sleep
+from std.time import perf_counter_ns, sleep
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
 struct RetryPolicy(Copyable, Movable):
@@ -19,7 +20,7 @@ struct RetryPolicy(Copyable, Movable):
     var max_ms: Int
     var bucket_seconds: Int
 
-    fn __init__(
+    def __init__(
         out self,
         max_attempts: Int = 3,
         base_ms: Int = 250,
@@ -32,7 +33,7 @@ struct RetryPolicy(Copyable, Movable):
         self.bucket_seconds = bucket_seconds
 
 
-fn is_retryable_status(status: Int) -> Bool:
+def is_retryable_status(status: Int) -> Bool:
     return (
         status == 408
         or status == 429
@@ -43,7 +44,7 @@ fn is_retryable_status(status: Int) -> Bool:
     )
 
 
-fn _now_seconds() -> Int:
+def _now_seconds() -> Int:
     return Int(perf_counter_ns() // 1_000_000_000)
 
 
@@ -91,11 +92,11 @@ def idempotency_key(
 # --------------------------------------------------------------------------- #
 
 
-fn _rotr(x: UInt32, n: UInt32) -> UInt32:
+def _rotr(x: UInt32, n: UInt32) -> UInt32:
     return (x >> n) | (x << (UInt32(32) - n))
 
 
-fn _sha256_k() -> List[UInt32]:
+def _sha256_k() -> List[UInt32]:
     var k = List[UInt32](capacity=64)
     var raw: List[Int] = [
         0x428A2F98,
@@ -258,11 +259,11 @@ def sha256_hex(message: List[UInt8]) -> String:
     )
 
 
-fn _hex8(x: UInt32) -> String:
+def _hex8(x: UInt32) -> String:
     comptime digits = "0123456789abcdef"
     var out = String("")
     for i in range(8):
         var shift = UInt32((7 - i) * 4)
         var nibble = Int((x >> shift) & 0xF)
-        out += digits[nibble : nibble + 1]
+        out += byte_str(digits, nibble, nibble + 1)
     return out^

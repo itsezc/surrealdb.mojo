@@ -1,8 +1,9 @@
-from sys.ffi import external_call
-from sys.info import CompilationTarget
-from memory import UnsafePointer
+from std.ffi import external_call
+from std.sys.info import CompilationTarget
+from std.memory import Pointer
 
 from ..errors import fail_connection
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
 comptime _AF_INET: Int32 = 2
@@ -15,11 +16,11 @@ comptime _SO_SNDTIMEO_LINUX: Int32 = 21
 comptime _SO_SNDTIMEO_MACOS: Int32 = 0x1005
 
 
-def _parse_ipv4(host: String) -> Optional[Tuple[UInt8, UInt8, UInt8, UInt8]]:
+def _parse_ipv4(host: String) raises -> Optional[Tuple[UInt8, UInt8, UInt8, UInt8]]:
     var parts = List[String]()
     var cur = String("")
-    for i in range(len(host)):
-        var c = String(host[i:i + 1])
+    for i in range(host.byte_length()):
+        var c = (byte_str(host, i, i + 1))
         if c == ".":
             parts.append(cur^)
             cur = String("")
@@ -35,7 +36,7 @@ def _parse_ipv4(host: String) -> Optional[Tuple[UInt8, UInt8, UInt8, UInt8]]:
     var bytes = List[UInt8](capacity=4)
     for i in range(4):
         var p = parts[i]
-        if len(p) == 0 or len(p) > 3:
+        if p.byte_length() == 0 or p.byte_length() > 3:
             return None
         var n = atol(p)
         if n < 0 or n > 255:
@@ -45,7 +46,7 @@ def _parse_ipv4(host: String) -> Optional[Tuple[UInt8, UInt8, UInt8, UInt8]]:
     return Optional(Tuple(bytes[0], bytes[1], bytes[2], bytes[3]))
 
 
-def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
+def _resolve_ipv4(host: String) raises -> Tuple[UInt8, UInt8, UInt8, UInt8]:
     if host == "localhost":
         return Tuple(UInt8(127), UInt8(0), UInt8(0), UInt8(1))
 
@@ -59,17 +60,17 @@ def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
     var result_addr: Int = 0
     var anchor1: Int = 0
     var anchor2: Int = 0
-    var null_ptr1 = UnsafePointer(to=anchor1).bitcast[UInt8]() - Int(
-        UnsafePointer(to=anchor1)
+    var null_ptr1 = Pointer(to=anchor1).unsafe_bitcast[UInt8]() - Int(
+        Pointer(to=anchor1)
     )
-    var null_ptr2 = UnsafePointer(to=anchor2).bitcast[UInt8]() - Int(
-        UnsafePointer(to=anchor2)
+    var null_ptr2 = Pointer(to=anchor2).unsafe_bitcast[UInt8]() - Int(
+        Pointer(to=anchor2)
     )
     var rc = external_call["getaddrinfo", Int32](
         hp,
         null_ptr1,
         null_ptr2,
-        UnsafePointer(to=result_addr),
+        Pointer(to=result_addr),
     )
     if rc != 0 or result_addr == 0:
         fail_connection("dns resolution failed for host: " + host)
@@ -77,15 +78,14 @@ def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
     # addrinfo layout differs: Linux puts ai_addr at offset 24, macOS puts
     # ai_canonname there and pushes ai_addr to 32.
     var ai_addr_offset = 24
-    @parameter
-    if CompilationTarget.is_macos():
+    comptime if CompilationTarget.is_macos():
         ai_addr_offset = 32
 
     var node_addr = result_addr
     while node_addr != 0:
         var node_anchor: Int = 0
-        var node = UnsafePointer(to=node_anchor).bitcast[UInt8]() + (
-            node_addr - Int(UnsafePointer(to=node_anchor))
+        var node = Pointer(to=node_anchor).unsafe_bitcast[UInt8]() + (
+            node_addr - Int(Pointer(to=node_anchor))
         )
         var family = Int(node.bitcast[Int32]()[1])  # ai_family
         if family == Int(_AF_INET):
@@ -93,8 +93,8 @@ def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
             var addr_word_ptr = node + ai_addr_offset
             var addr_word = addr_word_ptr.bitcast[Int]()[0]
             if addr_word != 0:
-                var sa = UnsafePointer(to=addr_word_anchor).bitcast[UInt8]() + (
-                    addr_word - Int(UnsafePointer(to=addr_word_anchor))
+                var sa = Pointer(to=addr_word_anchor).unsafe_bitcast[UInt8]() + (
+                    addr_word - Int(Pointer(to=addr_word_anchor))
                 )
                 var b0 = sa[4]
                 var b1 = sa[5]
@@ -102,7 +102,7 @@ def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
                 var b3 = sa[7]
                 _ = external_call["freeaddrinfo", NoneType](result_addr)
                 return Tuple(b0, b1, b2, b3)
-        var next_word = (node + 40).bitcast[Int]()[0]  # ai_next
+        var next_word = (node + 40).unsafe_bitcast[Int]()[0]  # ai_next
         node_addr = next_word
 
     if result_addr != 0:
@@ -111,7 +111,7 @@ def _resolve_ipv4(host: String) -> Tuple[UInt8, UInt8, UInt8, UInt8]:
     return Tuple(UInt8(0), UInt8(0), UInt8(0), UInt8(0))
 
 
-fn _build_sockaddr_in(
+def _build_sockaddr_in(
     ip: Tuple[UInt8, UInt8, UInt8, UInt8],
     port: UInt16,
 ) -> List[UInt8]:
@@ -120,8 +120,7 @@ fn _build_sockaddr_in(
         buf.append(UInt8(0))
 
     # macOS: sin_len then sin_family (1 byte each). Linux: sin_family as LE u16.
-    @parameter
-    if CompilationTarget.is_macos():
+    comptime if CompilationTarget.is_macos():
         buf[0] = UInt8(16)
         buf[1] = UInt8(2)
     else:
@@ -139,10 +138,9 @@ fn _build_sockaddr_in(
     return buf^
 
 
-fn _set_timeout(fd: Int32, optname: Int32, seconds: Int):
+def _set_timeout(fd: Int32, optname: Int32, seconds: Int):
     var sol_socket = _SOL_SOCKET_LINUX
-    @parameter
-    if CompilationTarget.is_macos():
+    comptime if CompilationTarget.is_macos():
         sol_socket = _SOL_SOCKET_MACOS
 
     var tv = List[UInt8](capacity=16)
@@ -158,7 +156,7 @@ fn _set_timeout(fd: Int32, optname: Int32, seconds: Int):
     )
 
 
-def tcp_connect_fd(host: String, port: UInt16, timeout_seconds: Int = 30) -> Int32:
+def tcp_connect_fd(host: String, port: UInt16, timeout_seconds: Int = 30) raises -> Int32:
     """Connect to host:port and return the raw fd. Caller owns it."""
     var fd = external_call["socket", Int32](_AF_INET, _SOCK_STREAM, Int32(0))
     if fd < 0:
@@ -179,8 +177,7 @@ def tcp_connect_fd(host: String, port: UInt16, timeout_seconds: Int = 30) -> Int
     if timeout_seconds > 0:
         var rcv = _SO_RCVTIMEO_LINUX
         var snd = _SO_SNDTIMEO_LINUX
-        @parameter
-        if CompilationTarget.is_macos():
+        comptime if CompilationTarget.is_macos():
             rcv = _SO_RCVTIMEO_MACOS
             snd = _SO_SNDTIMEO_MACOS
         _set_timeout(fd, rcv, timeout_seconds)
@@ -189,7 +186,7 @@ def tcp_connect_fd(host: String, port: UInt16, timeout_seconds: Int = 30) -> Int
     return fd
 
 
-def tcp_write_all(fd: Int32, data: Span[UInt8]):
+def tcp_write_all(fd: Int32, data: Span[UInt8, _]) raises:
     var total = 0
     var n = len(data)
     while total < n:
@@ -204,7 +201,7 @@ def tcp_write_all(fd: Int32, data: Span[UInt8]):
         total += Int(sent)
 
 
-def tcp_read_some(fd: Int32, mut buf: List[UInt8], max_bytes: Int) -> Int:
+def tcp_read_some(fd: Int32, mut buf: List[UInt8], max_bytes: Int) raises -> Int:
     """Returns 0 on EOF."""
     var tmp = List[UInt8](capacity=max_bytes)
     for _ in range(max_bytes):
@@ -220,7 +217,7 @@ def tcp_read_some(fd: Int32, mut buf: List[UInt8], max_bytes: Int) -> Int:
     return n
 
 
-fn tcp_close(fd: Int32):
+def tcp_close(fd: Int32):
     if fd >= 0:
         _ = external_call["close", Int32](fd)
 
@@ -228,21 +225,18 @@ fn tcp_close(fd: Int32):
 struct TcpSocket(Movable):
     var fd: Int32
 
-    def __init__(out self, host: String, port: UInt16, timeout_seconds: Int = 30):
+    def __init__(out self, host: String, port: UInt16, timeout_seconds: Int = 30) raises:
         self.fd = tcp_connect_fd(host, port, timeout_seconds=timeout_seconds)
 
-    fn __moveinit__(out self, deinit existing: Self):
-        self.fd = existing.fd
-
-    def write_all(mut self, data: Span[UInt8]):
+    def write_all(mut self, data: Span[UInt8, _]) raises:
         tcp_write_all(self.fd, data)
 
-    def read_some(mut self, mut buf: List[UInt8], max_bytes: Int) -> Int:
+    def read_some(mut self, mut buf: List[UInt8], max_bytes: Int) raises -> Int:
         return tcp_read_some(self.fd, buf, max_bytes)
 
-    fn close(mut self):
+    def close(mut self):
         tcp_close(self.fd)
         self.fd = Int32(-1)
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         tcp_close(self.fd)

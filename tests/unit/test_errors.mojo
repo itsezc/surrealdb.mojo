@@ -10,17 +10,17 @@ from surrealdb.errors import (
 )
 
 
-def test_error_info_to_string():
+def test_error_info_to_string() raises:
     var info = SurrealErrorInfo(SurrealErrorKind.CONNECTION, "boom")
     assert_equal(info.to_string(), "ConnectionError: boom")
 
 
-def test_fail_connection_raises():
+def test_fail_connection_raises() raises:
     with assert_raises():
         fail_connection("offline")
 
 
-def test_surreal_error_to_error_format():
+def test_surreal_error_to_error_format() raises:
     var err = SurrealError(kind="ConnectionError", message="lost", code=500)
     var e = err.to_error()
     var msg = String(e)
@@ -29,28 +29,28 @@ def test_surreal_error_to_error_format():
     assert_true("lost" in msg)
 
 
-def test_surreal_error_default_code():
+def test_surreal_error_default_code() raises:
     var err = SurrealError(kind="QueryError", message="bad sql")
     assert_equal(err.code, -1)
     assert_equal(err.context, "")
 
 
-def test_new_error_kinds_exist():
+def test_new_error_kinds_exist() raises:
     assert_equal(SurrealErrorKind.LIVE, "LiveQueryError")
     assert_equal(SurrealErrorKind.TIMEOUT, "TimeoutError")
     assert_equal(SurrealErrorKind.ENGINE, "EngineError")
     assert_equal(SurrealErrorKind.SERIALIZATION, "SerializationError")
 
 
-def test_fail_live_raises():
+def test_fail_live_raises() raises:
     with assert_raises():
         fail_live("notification parse error")
 
 
-def test_fail_engine_raises():
+def test_fail_engine_raises() raises:
     with assert_raises():
         fail_engine("unsupported engine scheme")
 
 
-def main():
+def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

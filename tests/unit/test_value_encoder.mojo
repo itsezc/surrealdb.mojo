@@ -4,7 +4,7 @@ from surrealdb.cbor import CborValueEncoder
 from surrealdb.value import DateTime, Duration, RecordId, Uuid
 
 
-def test_encode_string():
+def test_encode_string() raises:
     var enc = CborValueEncoder()
     var encoded = enc.encode_string("hello")
     # CBOR text string "hello": 0x65 + 5 bytes
@@ -12,7 +12,7 @@ def test_encode_string():
     assert_equal(len(encoded), 6)
 
 
-def test_encode_int_positive():
+def test_encode_int_positive() raises:
     var enc = CborValueEncoder()
     # 42 > 23 uses the 1-byte extended form: 0x18 0x2A
     var encoded = enc.encode_int(42)
@@ -21,7 +21,7 @@ def test_encode_int_positive():
     assert_equal(encoded[1], UInt8(42))
 
 
-def test_encode_int_negative():
+def test_encode_int_negative() raises:
     var enc = CborValueEncoder()
     var encoded = enc.encode_int(-5)
     # -5 => major type 1, value 4 => 0x24
@@ -29,25 +29,25 @@ def test_encode_int_negative():
     assert_equal(encoded[0], UInt8(0x24))
 
 
-def test_encode_bool_true():
+def test_encode_bool_true() raises:
     var enc = CborValueEncoder()
     var encoded = enc.encode_bool(True)
     assert_equal(encoded[0], UInt8(0xF5))
 
 
-def test_encode_bool_false():
+def test_encode_bool_false() raises:
     var enc = CborValueEncoder()
     var encoded = enc.encode_bool(False)
     assert_equal(encoded[0], UInt8(0xF4))
 
 
-def test_encode_null():
+def test_encode_null() raises:
     var enc = CborValueEncoder()
     var encoded = enc.encode_null()
     assert_equal(encoded[0], UInt8(0xF6))
 
 
-def test_encode_uuid():
+def test_encode_uuid() raises:
     var enc = CborValueEncoder()
     var u = Uuid("550e8400-e29b-41d4-a716-446655440000")
     var encoded = enc.encode_uuid(u)
@@ -56,7 +56,7 @@ def test_encode_uuid():
     assert_true(len(encoded) > 1)
 
 
-def test_encode_datetime():
+def test_encode_datetime() raises:
     var enc = CborValueEncoder()
     var dt = DateTime(1700000000, 0)
     var encoded = enc.encode_datetime(dt)
@@ -65,7 +65,7 @@ def test_encode_datetime():
     assert_true(len(encoded) > 1)
 
 
-def test_encode_record_id():
+def test_encode_record_id() raises:
     var enc = CborValueEncoder()
     var rid = RecordId("person", "alice")
     var encoded = enc.encode_record_id(rid)
@@ -74,5 +74,5 @@ def test_encode_record_id():
     assert_true(len(encoded) > 1)
 
 
-def main():
+def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

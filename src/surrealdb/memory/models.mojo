@@ -18,7 +18,7 @@ struct MemoryHit(Copyable, Movable):
     var source: String
     var score: Float64
 
-    def __init__(out self, var raw: JsonValue):
+    def __init__(out self, var raw: JsonValue) raises:
         self.id = raw.get_str_or("id", "")
         self.text = raw.get_str_or("text", "")
         # `source` is a `ResultKind` enum the server renders as a bare string.
@@ -38,7 +38,7 @@ struct QueryResult(Copyable, Movable):
     var classification_kind: String
     var raw: JsonValue
 
-    def __init__(out self, var raw: JsonValue):
+    def __init__(out self, var raw: JsonValue) raises:
         self.tier = raw.get_str_or("tier", "")
         self.query_ms = raw.get_int_or("queryMs", 0)
         self.classification_kind = raw.get_str_or("classificationKind", "")
@@ -113,7 +113,7 @@ struct ForgetResult(Copyable, Movable):
     var deleted: Int
     var raw: JsonValue
 
-    def __init__(out self, var raw: JsonValue):
+    def __init__(out self, var raw: JsonValue) raises:
         self.deleted = raw.get_int_or("deleted", 0)
         self.raw = raw^
 
@@ -133,7 +133,7 @@ struct UploadResult(Copyable, Movable):
         self.raw = raw^
 
 
-def parse_query_result(body: String) -> QueryResult:
+def parse_query_result(body: String) raises -> QueryResult:
     return QueryResult(parse_json(body))
 
 
@@ -149,7 +149,7 @@ def parse_chat_result(body: String) -> ChatResult:
     return ChatResult(parse_json(body))
 
 
-def parse_forget_result(body: String) -> ForgetResult:
+def parse_forget_result(body: String) raises -> ForgetResult:
     return ForgetResult(parse_json(body))
 
 
@@ -170,7 +170,7 @@ struct ConsolidateResult(Copyable, Movable):
     var trace_id: String
     var raw: JsonValue
 
-    def __init__(out self, var raw: JsonValue):
+    def __init__(out self, var raw: JsonValue) raises:
         self.created = raw.get_int_or("created", 0)
         self.updated = raw.get_int_or("updated", 0)
         self.superseded = raw.get_int_or("superseded", 0)
@@ -201,7 +201,7 @@ struct ElaborateResult(Copyable, Movable):
     var relations_emitted: Int
     var raw: JsonValue
 
-    def __init__(out self, var raw: JsonValue):
+    def __init__(out self, var raw: JsonValue) raises:
         self.relations_emitted = raw.get_int_or("relationsEmitted", 0)
         self.raw = raw^
 
@@ -212,7 +212,7 @@ struct ContextQueryResult(Copyable, Movable):
     var tier: String
     var raw: JsonValue
 
-    def __init__(out self, var raw: JsonValue):
+    def __init__(out self, var raw: JsonValue) raises:
         self.context = raw.get_str_or("context", "")
         self.query_ms = raw.get_int_or("queryMs", 0)
         self.tier = raw.get_str_or("tier", "")
@@ -268,7 +268,7 @@ struct AuditResult(Copyable, Movable):
         return 0
 
 
-def parse_consolidate_result(body: String) -> ConsolidateResult:
+def parse_consolidate_result(body: String) raises -> ConsolidateResult:
     return ConsolidateResult(parse_json(body))
 
 
@@ -276,11 +276,11 @@ def parse_reflect_result(body: String) -> ReflectResult:
     return ReflectResult(parse_json(body))
 
 
-def parse_elaborate_result(body: String) -> ElaborateResult:
+def parse_elaborate_result(body: String) raises -> ElaborateResult:
     return ElaborateResult(parse_json(body))
 
 
-def parse_context_query_result(body: String) -> ContextQueryResult:
+def parse_context_query_result(body: String) raises -> ContextQueryResult:
     return ContextQueryResult(parse_json(body))
 
 

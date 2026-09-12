@@ -41,4 +41,4 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
-mojo run -I "${ROOT_DIR}/src" "${ROOT_DIR}/tests/integration/test_http_ws.mojo"
+mojo -I "${ROOT_DIR}/src" "${ROOT_DIR}/tests/integration/test_http_ws.mojo"

@@ -5,7 +5,7 @@ from surrealdb.rpc import RequestBuilder
 from surrealdb.cbor import CborCodec
 
 
-def test_request_ids_increment():
+def test_request_ids_increment() raises:
     var builder = RequestBuilder()
     var one = builder.new_id()
     var two = builder.new_id()
@@ -13,7 +13,7 @@ def test_request_ids_increment():
     assert_equal(two, "2")
 
 
-def test_begin_commit_cancel_shapes():
+def test_begin_commit_cancel_shapes() raises:
     var builder = RequestBuilder()
     var begin = builder.begin(session=Optional("session-1"))
     assert_equal(begin.method, "begin")
@@ -31,7 +31,7 @@ def test_begin_commit_cancel_shapes():
     assert_true(len(cancel.params) == 1)
 
 
-def test_let_var_shape():
+def test_let_var_shape() raises:
     var builder = RequestBuilder()
     var codec = CborCodec()
     var value_cbor = codec.encode_text("hello")
@@ -41,7 +41,7 @@ def test_let_var_shape():
     assert_equal(len(req.params), 2)
 
 
-def test_run_fn_shape():
+def test_run_fn_shape() raises:
     var builder = RequestBuilder()
     var codec = CborCodec()
     var args = List[List[UInt8]]()
@@ -53,7 +53,7 @@ def test_run_fn_shape():
     assert_equal(len(req.params), 3)
 
 
-def test_signin_shape():
+def test_signin_shape() raises:
     var builder = RequestBuilder()
     var codec = CborCodec()
     var creds = codec.encode_text("root")
@@ -63,7 +63,7 @@ def test_signin_shape():
     assert_equal(len(req.params), 1)
 
 
-def test_live_query_shape():
+def test_live_query_shape() raises:
     var builder = RequestBuilder()
     var req = builder.live_query("person")
     assert_equal(req.method, "live")
@@ -72,5 +72,5 @@ def test_live_query_shape():
     assert_equal(len(req.params), 2)
 
 
-def main():
+def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

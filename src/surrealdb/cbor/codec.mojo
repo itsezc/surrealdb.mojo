@@ -408,11 +408,11 @@ struct CborCodec(Copyable, Movable):
             return None
         var cursor = head[3]
         var table = self._decode_text_item(payload, cursor)
-        if len(table) == 0:
+        if table.byte_length() == 0:
             return None
         var id_at = self._item_end(payload, cursor)
         var id = self._decode_text_item(payload, id_at)
-        if len(id) == 0:
+        if id.byte_length() == 0:
             return None
         return Optional(table + ":" + id)
 

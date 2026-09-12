@@ -57,11 +57,11 @@ struct EngineCapabilities:
 
 
 trait Engine:
-    fn round_trip(mut self, payload: List[UInt8]) raises -> List[UInt8]:
+    def round_trip(mut self, payload: List[UInt8]) raises -> List[UInt8]:
         ...
-    fn close(mut self):
+    def close(mut self):
         ...
-    fn is_connected(self) -> Bool:
+    def is_connected(self) -> Bool:
         ...
-    fn capabilities(self) -> EngineCapabilities:
+    def capabilities(self) -> EngineCapabilities:
         ...

@@ -26,7 +26,7 @@ struct RequestBuilder(Copyable, Movable):
         self.next_id += 1
         return id
 
-    fn _is_json(self) -> Bool:
+    def _is_json(self) -> Bool:
         return self.format == "json"
 
     def _text(self, s: String) -> List[UInt8]:

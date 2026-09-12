@@ -15,11 +15,12 @@
 
 from std.collections import List, Optional
 
-from surrealdb.transport._http_client import HttpUrl, parse_http_url
-from surrealdb.transport._socket import TcpSocket
-from surrealdb.transport._tls import TlsConnection, https_built
+from ..transport._http_client import HttpUrl, parse_http_url
+from ..transport._socket import TcpSocket
+from ..transport._tls import TlsConnection, https_built
 
 from .errors import fail_transport
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
 struct Header(Copyable, Movable):
@@ -67,7 +68,7 @@ def _build_head(
 
 def _read_to_eof_tcp(
     url: HttpUrl, head: String, body: List[UInt8], timeout_s: Int
-) -> List[UInt8]:
+) raises -> List[UInt8]:
     var sock = TcpSocket(url.host, url.port, timeout_seconds=timeout_s)
     sock.write_all(Span(head.as_bytes()))
     if len(body) > 0:
@@ -87,17 +88,15 @@ def _read_to_eof_tls(
     body: List[UInt8],
     timeout_s: Int,
     tls_insecure: Bool,
-) -> List[UInt8]:
-    @parameter
-    if not https_built():
+) raises -> List[UInt8]:
+    comptime if not https_built():
         fail_transport(
             "https/wss transport requires building with `-D HTTPS=1` and"
             " `-Xlinker -lssl -Xlinker -lcrypto`"
         )
         return List[UInt8]()
 
-    @parameter
-    if https_built():
+    comptime if https_built():
         var conn = TlsConnection(
             url.host, url.port, timeout_seconds=timeout_s, insecure=tls_insecure
         )
@@ -121,7 +120,7 @@ def http_request(
     body: List[UInt8],
     timeout_ms: Int,
     tls_insecure: Bool = False,
-) -> HttpResponse:
+) raises -> HttpResponse:
     var timeout_s = timeout_ms // 1000
     if timeout_s < 1:
         timeout_s = 1
@@ -202,52 +201,52 @@ def _find_double_crlf(buf: List[UInt8]) -> Int:
     return -1
 
 
-def _parse_status_line(line: String) -> Int:
+def _parse_status_line(line: String) raises -> Int:
     var sp1 = -1
-    for i in range(len(line)):
-        if line[i : i + 1] == " ":
+    for i in range(line.byte_length()):
+        if matches_at(line, i, " "):
             sp1 = i
             break
     if sp1 < 0:
         return -1
-    var rest = String(line[sp1 + 1 : len(line)])
+    var rest = (byte_str(line, sp1 + 1, line.byte_length()))
     var sp2 = -1
-    for i in range(len(rest)):
-        if rest[i : i + 1] == " ":
+    for i in range(rest.byte_length()):
+        if matches_at(rest, i, " "):
             sp2 = i
             break
     var code_str: String
     if sp2 < 0:
         code_str = rest^
     else:
-        code_str = String(rest[0:sp2])
+        code_str = (byte_str(rest, 0, sp2))
     return atol(code_str)
 
 
 def _header_value(headers: String, name_lower: String) -> Optional[String]:
     var i = 0
-    while i < len(headers):
+    while i < headers.byte_length():
         var eol = -1
-        for j in range(i, len(headers) - 1):
-            if headers[j : j + 1] == "\r" and headers[j + 1 : j + 2] == "\n":
+        for j in range(i, headers.byte_length() - 1):
+            if matches_at(headers, j, "\r") and matches_at(headers, j + 1, "\n"):
                 eol = j
                 break
         if eol < 0:
-            eol = len(headers)
-        var line = String(headers[i:eol])
+            eol = headers.byte_length()
+        var line = (byte_str(headers, i, eol))
         var colon = -1
-        for j in range(len(line)):
-            if line[j : j + 1] == ":":
+        for j in range(line.byte_length()):
+            if matches_at(line, j, ":"):
                 colon = j
                 break
         if colon > 0:
-            var key = String(line[0:colon]).lower()
+            var key = (byte_str(line, 0, colon)).lower()
             if key == name_lower:
-                var v = String(line[colon + 1 : len(line)])
+                var v = (byte_str(line, colon + 1, line.byte_length()))
                 var start = 0
-                while start < len(v) and v[start : start + 1] == " ":
+                while start < v.byte_length() and matches_at(v, start, " "):
                     start += 1
-                return Optional(String(v[start : len(v)]))
+                return Optional((byte_str(v, start, v.byte_length())))
         i = eol + 2
     return None
 
@@ -282,10 +281,10 @@ def _dechunk(raw: List[UInt8]) -> List[UInt8]:
     return out^
 
 
-fn _hex_to_int(s: String) -> Int:
+def _hex_to_int(s: String) -> Int:
     var value = 0
-    for i in range(len(s)):
-        var c = s[i : i + 1]
+    for i in range(s.byte_length()):
+        var c = byte_str(s, i, i + 1)
         if c >= "0" and c <= "9":
             value = value * 16 + (ord(c) - ord("0"))
         elif c >= "a" and c <= "f":

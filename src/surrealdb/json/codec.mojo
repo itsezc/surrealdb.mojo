@@ -6,17 +6,18 @@
 from std.collections import List, Optional
 
 from ..types import RpcErrorObject, RpcRequest, RpcResponse
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
-fn _append_bytes(mut buf: List[UInt8], s: String):
+def _append_bytes(mut buf: List[UInt8], s: String):
     for b in s.as_bytes():
         buf.append(b)
 
 
-fn _escape_into(mut buf: List[UInt8], s: String):
+def _escape_into(mut buf: List[UInt8], s: String):
     buf.append(UInt8(0x22))  # opening quote
-    for i in range(len(s)):
-        var c = s[i:i + 1]
+    for i in range(s.byte_length()):
+        var c = byte_str(s, i, i + 1)
         if c == '"':
             buf.append(UInt8(0x5C))  # \
             buf.append(UInt8(0x22))  # "
@@ -118,7 +119,7 @@ struct JsonCodec(Copyable, Movable):
 
     # ----- response envelope ---------------------------------------------
 
-    def decode_rpc_response(self, payload: List[UInt8]) -> RpcResponse:
+    def decode_rpc_response(self, payload: List[UInt8]) raises -> RpcResponse:
         """Top-level walk only: captures id, error.code, error.message;
         keeps the raw `result` bytes and also stores them as text."""
         var response = RpcResponse(result_raw=payload.copy())
@@ -128,25 +129,25 @@ struct JsonCodec(Copyable, Movable):
 
         var s = String(unsafe_from_utf8=Span(payload))
         var i = _skip_ws(s, 0)
-        if i >= len(s) or s[i:i + 1] != "{":
+        if i >= s.byte_length() or not matches_at(s, i, "{"):
             response.result = Optional(s)
             return response^
         i += 1
 
-        while i < len(s):
+        while i < s.byte_length():
             i = _skip_ws(s, i)
-            if i < len(s) and s[i:i + 1] == "}":
+            if i < s.byte_length() and matches_at(s, i, "}"):
                 break
             var key_pair = _parse_string(s, i)
             var key = key_pair[0]
             i = _skip_ws(s, key_pair[1])
-            if i >= len(s) or s[i:i + 1] != ":":
+            if i >= s.byte_length() or not matches_at(s, i, ":"):
                 break
             i = _skip_ws(s, i + 1)
 
             var value_start = i
             var value_end = _skip_value(s, i)
-            var value_text = String(s[value_start:value_end])
+            var value_text = (byte_str(s, value_start, value_end))
 
             if key == "id":
                 if value_text != "null":
@@ -162,7 +163,7 @@ struct JsonCodec(Copyable, Movable):
                 response.error = _parse_error_object(s, value_start, value_end)
 
             i = _skip_ws(s, value_end)
-            if i < len(s) and s[i:i + 1] == ",":
+            if i < s.byte_length() and matches_at(s, i, ","):
                 i += 1
 
         if not response.result:
@@ -173,10 +174,10 @@ struct JsonCodec(Copyable, Movable):
 # ----- shared parsing helpers ---------------------------------------------
 
 
-fn _skip_ws(s: String, start: Int) -> Int:
+def _skip_ws(s: String, start: Int) -> Int:
     var i = start
-    while i < len(s):
-        var c = s[i:i + 1]
+    while i < s.byte_length():
+        var c = byte_str(s, i, i + 1)
         if c == " " or c == "\t" or c == "\n" or c == "\r":
             i += 1
         else:
@@ -184,17 +185,17 @@ fn _skip_ws(s: String, start: Int) -> Int:
     return i
 
 
-fn _parse_string(s: String, start: Int) raises -> Tuple[String, Int]:
-    if start >= len(s) or s[start:start + 1] != '"':
+def _parse_string(s: String, start: Int) raises -> Tuple[String, Int]:
+    if start >= s.byte_length() or not matches_at(s, start, '"'):
         return Tuple(String(""), start)
     var i = start + 1
     var out = String("")
-    while i < len(s):
-        var c = s[i:i + 1]
+    while i < s.byte_length():
+        var c = byte_str(s, i, i + 1)
         if c == '"':
             return Tuple(out^, i + 1)
-        if c == "\\" and i + 1 < len(s):
-            var esc = s[i + 1:i + 2]
+        if c == "\\" and i + 1 < s.byte_length():
+            var esc = byte_str(s, i + 1, i + 2)
             if esc == '"':
                 out += '"'
             elif esc == "\\":
@@ -216,17 +217,17 @@ fn _parse_string(s: String, start: Int) raises -> Tuple[String, Int]:
     return Tuple(out^, i)
 
 
-fn _skip_value(s: String, start: Int) -> Int:
+def _skip_value(s: String, start: Int) -> Int:
     var i = _skip_ws(s, start)
-    if i >= len(s):
+    if i >= s.byte_length():
         return i
-    var c = s[i:i + 1]
+    var c = byte_str(s, i, i + 1)
     if c == '"':
         # walk past the closing quote, honouring escapes
         i += 1
-        while i < len(s):
-            var d = s[i:i + 1]
-            if d == "\\" and i + 1 < len(s):
+        while i < s.byte_length():
+            var d = byte_str(s, i, i + 1)
+            if d == "\\" and i + 1 < s.byte_length():
                 i += 2
                 continue
             if d == '"':
@@ -238,14 +239,14 @@ fn _skip_value(s: String, start: Int) -> Int:
         var close_ch = "}" if c == "{" else "]"
         var depth = 1
         i += 1
-        while i < len(s) and depth > 0:
-            var d = s[i:i + 1]
+        while i < s.byte_length() and depth > 0:
+            var d = byte_str(s, i, i + 1)
             if d == '"':
                 # skip string
                 i += 1
-                while i < len(s):
-                    var e = s[i:i + 1]
-                    if e == "\\" and i + 1 < len(s):
+                while i < s.byte_length():
+                    var e = byte_str(s, i, i + 1)
+                    if e == "\\" and i + 1 < s.byte_length():
                         i += 2
                         continue
                     if e == '"':
@@ -262,8 +263,8 @@ fn _skip_value(s: String, start: Int) -> Int:
                 i += 1
         return i
     # bare token: number, true, false, null
-    while i < len(s):
-        var d = s[i:i + 1]
+    while i < s.byte_length():
+        var d = byte_str(s, i, i + 1)
         if d == "," or d == "}" or d == "]" or d == " " or d == "\t" or d == "\n" or d == "\r":
             return i
         i += 1
@@ -272,31 +273,31 @@ fn _skip_value(s: String, start: Int) -> Int:
 
 def _parse_error_object(s: String, start: Int, stop: Int) -> Optional[RpcErrorObject]:
     var i = _skip_ws(s, start)
-    if i >= stop or s[i:i + 1] != "{":
+    if i >= stop or not matches_at(s, i, "{"):
         return None
     i += 1
     var code = -1
     var message = String("")
     while i < stop:
         i = _skip_ws(s, i)
-        if i < stop and s[i:i + 1] == "}":
+        if i < stop and matches_at(s, i, "}"):
             break
         try:
             var key_pair = _parse_string(s, i)
             var key = key_pair[0]
             i = _skip_ws(s, key_pair[1])
-            if i >= stop or s[i:i + 1] != ":":
+            if i >= stop or not matches_at(s, i, ":"):
                 break
             i = _skip_ws(s, i + 1)
             var value_start = i
             var value_end = _skip_value(s, i)
             if key == "code":
-                code = atol(String(s[value_start:value_end]))
+                code = atol((byte_str(s, value_start, value_end)))
             elif key == "message":
                 var msg_pair = _parse_string(s, value_start)
                 message = msg_pair[0]
             i = _skip_ws(s, value_end)
-            if i < stop and s[i:i + 1] == ",":
+            if i < stop and matches_at(s, i, ","):
                 i += 1
         except:
             break

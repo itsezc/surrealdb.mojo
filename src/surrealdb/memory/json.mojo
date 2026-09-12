@@ -11,6 +11,7 @@
 # lossy round-trip through one machine type.
 
 from std.collections import List, Optional
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
 # --------------------------------------------------------------------------- #
@@ -18,7 +19,7 @@ from std.collections import List, Optional
 # --------------------------------------------------------------------------- #
 
 
-struct JsonValue(Copyable, Movable):
+struct JsonValue(Copyable, Movable, Deinitable):
     var kind: String  # "null" | "bool" | "number" | "string" | "array" | "object"
     var bool_val: Bool
     var num_text: String
@@ -26,6 +27,11 @@ struct JsonValue(Copyable, Movable):
     var array_items: List[JsonValue]
     var obj_keys: List[String]
     var obj_vals: List[JsonValue]
+
+    # Mojo 1.0 resolves Deinitable structurally, so a self-referential
+    # field (List[Self]) needs an explicit __deinit__ to break the cycle.
+    def __deinit__(deinit self):
+        pass
 
     def __init__(out self):
         self.kind = "null"
@@ -63,32 +69,32 @@ struct JsonValue(Copyable, Movable):
 
     # ----- inspection -----------------------------------------------------
 
-    fn is_null(self) -> Bool:
+    def is_null(self) -> Bool:
         return self.kind == "null"
 
-    fn is_object(self) -> Bool:
+    def is_object(self) -> Bool:
         return self.kind == "object"
 
-    fn is_array(self) -> Bool:
+    def is_array(self) -> Bool:
         return self.kind == "array"
 
-    def as_int(self) -> Int:
+    def as_int(self) raises -> Int:
         if self.kind == "number":
             return atol(self.num_text)
         return 0
 
-    def as_float(self) -> Float64:
+    def as_float(self) raises -> Float64:
         if self.kind == "number":
             return atof(self.num_text)
         return 0.0
 
-    fn as_string(self) -> String:
+    def as_string(self) -> String:
         return self.text_val
 
-    fn as_bool(self) -> Bool:
+    def as_bool(self) -> Bool:
         return self.bool_val
 
-    fn count(self) -> Int:
+    def count(self) -> Int:
         return len(self.array_items)
 
     def at(self, index: Int) -> JsonValue:
@@ -112,13 +118,13 @@ struct JsonValue(Copyable, Movable):
         var v = self.get_str(key)
         return v.value() if v else default
 
-    def get_int_or(self, key: String, default: Int) -> Int:
+    def get_int_or(self, key: String, default: Int) raises -> Int:
         var v = self.get(key)
         if v and v.value().kind == "number":
             return v.value().as_int()
         return default
 
-    def get_float_or(self, key: String, default: Float64) -> Float64:
+    def get_float_or(self, key: String, default: Float64) raises -> Float64:
         var v = self.get(key)
         if v and v.value().kind == "number":
             return v.value().as_float()
@@ -141,10 +147,10 @@ def parse_json(s: String) -> JsonValue:
     return pair[0].copy()
 
 
-fn _skip_ws(s: String, start: Int) -> Int:
+def _skip_ws(s: String, start: Int) -> Int:
     var i = start
-    while i < len(s):
-        var c = s[i : i + 1]
+    while i < s.byte_length():
+        var c = byte_str(s, i, i + 1)
         if c == " " or c == "\t" or c == "\n" or c == "\r":
             i += 1
         else:
@@ -154,9 +160,9 @@ fn _skip_ws(s: String, start: Int) -> Int:
 
 def _parse_value(s: String, start: Int) -> Tuple[JsonValue, Int]:
     var i = _skip_ws(s, start)
-    if i >= len(s):
+    if i >= s.byte_length():
         return Tuple(JsonValue.null(), i)
-    var c = s[i : i + 1]
+    var c = byte_str(s, i, i + 1)
     if c == "{":
         return _parse_object(s, i)
     if c == "[":
@@ -177,20 +183,20 @@ def _parse_object(s: String, start: Int) -> Tuple[JsonValue, Int]:
     var v = JsonValue()
     v.kind = "object"
     var i = start + 1  # past '{'
-    while i < len(s):
+    while i < s.byte_length():
         i = _skip_ws(s, i)
-        if i < len(s) and s[i : i + 1] == "}":
+        if i < s.byte_length() and matches_at(s, i, "}"):
             return Tuple(v^, i + 1)
         var key_pair = _parse_string(s, i)
         var key = key_pair[0]
         i = _skip_ws(s, key_pair[1])
-        if i >= len(s) or s[i : i + 1] != ":":
+        if i >= s.byte_length() or not matches_at(s, i, ":"):
             return Tuple(v^, i)
         var val_pair = _parse_value(s, i + 1)
         v.obj_keys.append(key)
         v.obj_vals.append(val_pair[0].copy())
         i = _skip_ws(s, val_pair[1])
-        if i < len(s) and s[i : i + 1] == ",":
+        if i < s.byte_length() and matches_at(s, i, ","):
             i += 1
     return Tuple(v^, i)
 
@@ -199,22 +205,22 @@ def _parse_array(s: String, start: Int) -> Tuple[JsonValue, Int]:
     var v = JsonValue()
     v.kind = "array"
     var i = start + 1  # past '['
-    while i < len(s):
+    while i < s.byte_length():
         i = _skip_ws(s, i)
-        if i < len(s) and s[i : i + 1] == "]":
+        if i < s.byte_length() and matches_at(s, i, "]"):
             return Tuple(v^, i + 1)
         var item = _parse_value(s, i)
         v.array_items.append(item[0].copy())
         i = _skip_ws(s, item[1])
-        if i < len(s) and s[i : i + 1] == ",":
+        if i < s.byte_length() and matches_at(s, i, ","):
             i += 1
     return Tuple(v^, i)
 
 
 def _parse_number(s: String, start: Int) -> Tuple[JsonValue, Int]:
     var i = start
-    while i < len(s):
-        var c = s[i : i + 1]
+    while i < s.byte_length():
+        var c = byte_str(s, i, i + 1)
         if (
             c == "-"
             or c == "+"
@@ -226,20 +232,20 @@ def _parse_number(s: String, start: Int) -> Tuple[JsonValue, Int]:
             i += 1
         else:
             break
-    return Tuple(JsonValue.number(String(s[start:i])), i)
+    return Tuple(JsonValue.number((byte_str(s, start, i))), i)
 
 
 def _parse_string(s: String, start: Int) -> Tuple[String, Int]:
-    if start >= len(s) or s[start : start + 1] != '"':
+    if start >= s.byte_length() or not matches_at(s, start, '"'):
         return Tuple(String(""), start)
     var i = start + 1
     var out = String("")
-    while i < len(s):
-        var c = s[i : i + 1]
+    while i < s.byte_length():
+        var c = byte_str(s, i, i + 1)
         if c == '"':
             return Tuple(out^, i + 1)
-        if c == "\\" and i + 1 < len(s):
-            var esc = s[i + 1 : i + 2]
+        if c == "\\" and i + 1 < s.byte_length():
+            var esc = byte_str(s, i + 1, i + 2)
             if esc == '"':
                 out += '"'
                 i += 2
@@ -264,16 +270,16 @@ def _parse_string(s: String, start: Int) -> Tuple[String, Int]:
             elif esc == "f":
                 out += chr(0x0C)
                 i += 2
-            elif esc == "u" and i + 5 < len(s):
-                var cp = _parse_hex4(String(s[i + 2 : i + 6]))
+            elif esc == "u" and i + 5 < s.byte_length():
+                var cp = _parse_hex4((byte_str(s, i + 2, i + 6)))
                 # Combine a UTF-16 surrogate pair when present.
                 if (
                     cp >= 0xD800
                     and cp <= 0xDBFF
-                    and i + 11 < len(s)
-                    and s[i + 6 : i + 8] == "\\u"
+                    and i + 11 < s.byte_length()
+                    and matches_at(s, i + 6, "\\u")
                 ):
-                    var low = _parse_hex4(String(s[i + 8 : i + 12]))
+                    var low = _parse_hex4((byte_str(s, i + 8, i + 12)))
                     if low >= 0xDC00 and low <= 0xDFFF:
                         cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00)
                         out += chr(cp)
@@ -293,10 +299,10 @@ def _parse_string(s: String, start: Int) -> Tuple[String, Int]:
     return Tuple(out^, i)
 
 
-fn _parse_hex4(h: String) -> Int:
+def _parse_hex4(h: String) -> Int:
     var value = 0
-    for i in range(len(h)):
-        var c = h[i : i + 1]
+    for i in range(h.byte_length()):
+        var c = byte_str(h, i, i + 1)
         value <<= 4
         if c >= "0" and c <= "9":
             value += ord(c) - ord("0")
@@ -312,10 +318,10 @@ fn _parse_hex4(h: String) -> Int:
 # --------------------------------------------------------------------------- #
 
 
-fn _escape_into(mut buf: String, s: String):
+def _escape_into(mut buf: String, s: String):
     buf += '"'
-    for i in range(len(s)):
-        var c = s[i : i + 1]
+    for i in range(s.byte_length()):
+        var c = byte_str(s, i, i + 1)
         if c == '"':
             buf += '\\"'
         elif c == "\\":
@@ -352,7 +358,7 @@ struct JsonBuilder(Copyable, Movable):
         self._count = 0
         self._open = True
 
-    fn _sep(mut self):
+    def _sep(mut self):
         if self._count > 0:
             self._buf += ","
         self._count += 1

@@ -10,13 +10,13 @@
 from std.collections import List
 
 
-fn scope_paths(paths: List[String]) -> List[String]:
+def scope_paths(paths: List[String]) -> List[String]:
     """Order-preserving de-duplication; drops empty strings. An empty result is
     valid and represents the key's default write region."""
     var out = List[String]()
     for i in range(len(paths)):
         var p = paths[i]
-        if len(p) == 0:
+        if p.byte_length() == 0:
             continue
         var seen = False
         for j in range(len(out)):
@@ -28,7 +28,7 @@ fn scope_paths(paths: List[String]) -> List[String]:
     return out^
 
 
-fn scope_path(key: String, value: String) -> String:
+def scope_path(key: String, value: String) -> String:
     """Build a single `key/value` scope path."""
     return key + "/" + value
 

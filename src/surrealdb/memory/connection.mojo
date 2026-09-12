@@ -11,9 +11,9 @@
 # constructor or, when omitted, the `SPECTRON_API_KEY` environment variable.
 
 from std.collections import List, Optional
-from os import getenv
+from std.os import getenv
 
-from surrealdb.transport._http_client import HttpUrl, parse_http_url
+from ..transport._http_client import HttpUrl, parse_http_url
 
 from .errors import raise_for_status, fail_transport, SpectronErrorKind
 from .http import Header, HttpResponse, http_request
@@ -25,16 +25,17 @@ from .retry import (
     backoff_ms,
     sleep_ms,
 )
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 comptime DEFAULT_BASE_URL = "https://api.spectron.dev"
 comptime SDK_VERSION = "0.1.0"
 
 
-def resolve_token(api_key: Optional[String]) -> String:
-    if api_key and len(api_key.value()) > 0:
+def resolve_token(api_key: Optional[String]) raises -> String:
+    if api_key and (api_key.value()).byte_length() > 0:
         return api_key.value()
     var from_env = getenv("SPECTRON_API_KEY", "")
-    if len(from_env) > 0:
+    if from_env.byte_length() > 0:
         return from_env
     raise Error(
         SpectronErrorKind.AUTH
@@ -42,9 +43,9 @@ def resolve_token(api_key: Optional[String]) -> String:
     )
 
 
-fn _strip_trailing_slash(s: String) -> String:
-    if len(s) > 0 and s[len(s) - 1 : len(s)] == "/":
-        return String(s[0 : len(s) - 1])
+def _strip_trailing_slash(s: String) -> String:
+    if s.byte_length() > 0 and matches_at(s, s.byte_length() - 1, "/"):
+        return (byte_str(s, 0, s.byte_length() - 1))
     return s
 
 
@@ -69,7 +70,7 @@ struct Connection(Copyable, Movable):
         self.tls_insecure = tls_insecure
         self.retry = retry.copy()
 
-    fn _user_agent(self) -> String:
+    def _user_agent(self) -> String:
         return String("surrealdb.mojo-spectron/") + SDK_VERSION
 
     def _headers(
@@ -84,7 +85,7 @@ struct Connection(Copyable, Movable):
         headers.append(Header("User-Agent", self._user_agent()))
         if content_type:
             headers.append(Header("Content-Type", content_type.value()))
-        if on_behalf_of and len(on_behalf_of.value()) > 0:
+        if on_behalf_of and (on_behalf_of.value()).byte_length() > 0:
             headers.append(
                 Header("X-Spectron-On-Behalf-Of", on_behalf_of.value())
             )
@@ -99,7 +100,7 @@ struct Connection(Copyable, Movable):
         accept: String = "application/json",
         query: String = "",
         on_behalf_of: Optional[String] = None,
-    ) -> HttpResponse:
+    ) raises -> HttpResponse:
         """Issue a JSON (or empty-body) request and return the raw response.
 
         `idempotent` marks a call as safe to retry and, when a body is present,
@@ -145,7 +146,7 @@ struct Connection(Copyable, Movable):
         content_type: String,
         accept: String = "application/json",
         on_behalf_of: Optional[String] = None,
-    ) -> HttpResponse:
+    ) raises -> HttpResponse:
         """Issue a request with an arbitrary body (e.g. multipart upload).
 
         Never retried, since the body is not necessarily reconstructible and
@@ -168,7 +169,7 @@ struct Connection(Copyable, Movable):
         headers: List[Header],
         body: List[UInt8],
         may_retry: Bool,
-    ) -> HttpResponse:
+    ) raises -> HttpResponse:
         var attempt = 1
         while True:
             var failed = False
@@ -196,11 +197,11 @@ struct Connection(Copyable, Movable):
             sleep_ms(backoff_ms(attempt, self.retry))
             attempt += 1
 
-    def _raise(self, response: HttpResponse):
+    def _raise(self, response: HttpResponse) raises:
         var trace = response.header("x-trace-id")
         var body_text = response.body_text()
         var message = String("request failed")
-        if len(body_text) > 0:
+        if body_text.byte_length() > 0:
             var parsed = parse_json(body_text)
             if parsed.is_object():
                 var m = parsed.get_str("message")

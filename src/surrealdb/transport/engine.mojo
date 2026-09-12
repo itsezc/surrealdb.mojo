@@ -36,7 +36,7 @@ struct ActiveEngine(Copyable, Movable):
         e.websocket = Optional(transport^)
         return e^
 
-    def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
+    def round_trip(mut self, payload: List[UInt8]) raises -> List[UInt8]:
         if self.kind == EngineType.HTTP:
             if not self.http:
                 raise Error("ActiveEngine: http transport not initialized")

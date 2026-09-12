@@ -9,6 +9,7 @@
 from std.collections import List, Optional
 
 from .json import JsonValue, parse_json
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
 struct ChatChunk(Copyable, Movable):
@@ -41,7 +42,7 @@ def parse_sse(text: String) -> List[ChatChunk]:
     var lines = _split_lines(text)
     for li in range(len(lines)):
         var line = lines[li]
-        if len(line) == 0:
+        if line.byte_length() == 0:
             if len(data_lines) > 0:
                 chunks.append(_frame(event, _join_newline(data_lines)))
                 data_lines = List[String]()
@@ -50,11 +51,12 @@ def parse_sse(text: String) -> List[ChatChunk]:
         if line.startswith(":"):
             continue
         if line.startswith("event:"):
-            event = String(String(line[6 : len(line)]).strip())
+            event = String((byte_str(line, 6, line.byte_length())).strip())
         elif line.startswith("data:"):
-            var d = String(line[5 : len(line)])
-            if len(d) > 0 and d[0:1] == " ":
-                d = String(d[1 : len(d)])
+            var d = (byte_str(line, 5, line.byte_length()))
+            if d.byte_length() > 0 and matches_at(d, 0, " "):
+                var _trimmed = (byte_str(d, 1, d.byte_length()))
+                d = _trimmed^
             data_lines.append(d)
 
     # Tail flush when the stream ends without a trailing blank line.
@@ -78,7 +80,7 @@ def assemble_reply(chunks: List[ChatChunk]) -> String:
 def _frame(event: String, payload: String) -> ChatChunk:
     if payload == "[DONE]":
         return ChatChunk(delta="", done=True)
-    if len(payload) == 0 or payload[0:1] != "{":
+    if payload.byte_length() == 0 or not matches_at(payload, 0, "{"):
         # Non-JSON payload: treat the raw text as the delta.
         return ChatChunk(delta=payload, done=False, raw=payload)
 
@@ -115,18 +117,19 @@ def _split_lines(text: String) -> List[String]:
     var lines = List[String]()
     var start = 0
     var i = 0
-    var n = len(text)
+    var n = text.byte_length()
     while i < n:
-        var c = text[i : i + 1]
+        var c = byte_str(text, i, i + 1)
         if c == "\n":
-            var line = String(text[start:i])
-            if len(line) > 0 and line[len(line) - 1 : len(line)] == "\r":
-                line = String(line[0 : len(line) - 1])
+            var line = (byte_str(text, start, i))
+            if line.byte_length() > 0 and matches_at(line, line.byte_length() - 1, "\r"):
+                var _trimmed = (byte_str(line, 0, line.byte_length() - 1))
+                line = _trimmed^
             lines.append(line)
             start = i + 1
         i += 1
     if start < n:
-        lines.append(String(text[start:n]))
+        lines.append((byte_str(text, start, n)))
     return lines^
 
 

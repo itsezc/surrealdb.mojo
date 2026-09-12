@@ -29,4 +29,4 @@ struct LiveQuery(Copyable, Movable):
         self.query_id = query_id
 
     def is_valid(self) -> Bool:
-        return len(self.query_id) > 0
+        return self.query_id.byte_length() > 0

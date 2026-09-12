@@ -103,15 +103,15 @@ struct Spectron(Copyable, Movable):
         timeout_ms: Int = 30000,
         tls_insecure: Bool = False,
         retry: RetryPolicy = RetryPolicy(),
-    ):
-        if len(context) == 0:
+    ) raises:
+        if context.byte_length() == 0:
             raise Error("SpectronApiError(-1): `context` is required")
         self.context = context
         self.conn = Connection(
             base_url, resolve_token(api_key), timeout_ms, tls_insecure, retry
         )
 
-    fn _path(self, suffix: String) -> String:
+    def _path(self, suffix: String) -> String:
         return "/api/v1/" + quote_component(self.context) + suffix
 
     # ----- remember (POST /facts) ----------------------------------------
@@ -126,7 +126,7 @@ struct Spectron(Copyable, Movable):
         memory_category: Optional[String] = None,
         labels: List[String] = List[String](),
         on_behalf_of: Optional[String] = None,
-    ) -> FactsResult:
+    ) raises -> FactsResult:
         var b = JsonBuilder()
         b.field_str("text", text)
         b.field_str("infer", infer)
@@ -154,7 +154,7 @@ struct Spectron(Copyable, Movable):
         scope: List[String] = List[String](),
         labels: List[String] = List[String](),
         on_behalf_of: Optional[String] = None,
-    ) -> FactsResult:
+    ) raises -> FactsResult:
         """Persist caller-supplied triples without LLM extraction.
 
         `triples_json` is a JSON array of `Triple` objects (see the OpenAPI
@@ -186,7 +186,7 @@ struct Spectron(Copyable, Movable):
         infer: Optional[String] = None,
         labels: List[String] = List[String](),
         on_behalf_of: Optional[String] = None,
-    ) -> FactsBatchResult:
+    ) raises -> FactsBatchResult:
         var msgs = String("[")
         for i in range(len(messages)):
             if i > 0:
@@ -235,7 +235,7 @@ struct Spectron(Copyable, Movable):
         source: Optional[String] = None,
         location_json: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> QueryResult:
+    ) raises -> QueryResult:
         var b = JsonBuilder()
         b.field_str("query", query)
         if k:
@@ -278,7 +278,7 @@ struct Spectron(Copyable, Movable):
         query: String,
         purge: Bool = False,
         on_behalf_of: Optional[String] = None,
-    ) -> ForgetResult:
+    ) raises -> ForgetResult:
         var b = JsonBuilder()
         b.field_str("query", query)
         if purge:
@@ -326,7 +326,7 @@ struct Spectron(Copyable, Movable):
         bypass_cache: Bool = False,
         labels: List[String] = List[String](),
         on_behalf_of: Optional[String] = None,
-    ) -> ChatResult:
+    ) raises -> ChatResult:
         var body = self._chat_body(
             message, False, session_id, scope, model, bypass_cache, labels
         )
@@ -347,7 +347,7 @@ struct Spectron(Copyable, Movable):
         bypass_cache: Bool = False,
         labels: List[String] = List[String](),
         on_behalf_of: Optional[String] = None,
-    ) -> List[ChatChunk]:
+    ) raises -> List[ChatChunk]:
         """Open the streaming `/chat` endpoint and collect the SSE frames.
 
         The client is synchronous, so the whole stream is read to completion
@@ -373,7 +373,7 @@ struct Spectron(Copyable, Movable):
         fact_limit: Optional[Int] = None,
         observation_limit: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> ConsolidateResult:
+    ) raises -> ConsolidateResult:
         var b = JsonBuilder()
         if dry_run:
             b.field_bool("dryRun", True)
@@ -398,7 +398,7 @@ struct Spectron(Copyable, Movable):
         until: Optional[String] = None,
         limit: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> AuditResult:
+    ) raises -> AuditResult:
         var q = QueryString()
         q.add_str("principal", principal)
         q.add_str("key", key)
@@ -419,7 +419,7 @@ struct Spectron(Copyable, Movable):
         query: String,
         persist: Bool = False,
         on_behalf_of: Optional[String] = None,
-    ) -> ReflectResult:
+    ) raises -> ReflectResult:
         var b = JsonBuilder()
         b.field_str("query", query)
         if persist:
@@ -439,7 +439,7 @@ struct Spectron(Copyable, Movable):
         dry_run: Bool = False,
         sweep: Bool = False,
         on_behalf_of: Optional[String] = None,
-    ) -> ElaborateResult:
+    ) raises -> ElaborateResult:
         var b = JsonBuilder()
         if entity_ref:
             b.field_str("entityRef", entity_ref.value())
@@ -465,7 +465,7 @@ struct Spectron(Copyable, Movable):
         valid_from: Optional[String] = None,
         valid_until: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         """Inspect a single memory object by reference.
 
         The wire grammar for `reference` is `entity:<type>/<name>`,
@@ -495,7 +495,7 @@ struct Spectron(Copyable, Movable):
         lens: List[String] = List[String](),
         scope_view: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> ContextQueryResult:
+    ) raises -> ContextQueryResult:
         var b = JsonBuilder()
         b.field_str("query", query)
         if k:
@@ -513,25 +513,25 @@ struct Spectron(Copyable, Movable):
         )
         return parse_context_query_result(resp.body_text())
 
-    def state(self, on_behalf_of: Optional[String] = None) -> StateResult:
+    def state(self, on_behalf_of: Optional[String] = None) raises -> StateResult:
         var resp = self.conn.request(
             "GET", self._path("/state"), on_behalf_of=on_behalf_of
         )
         return parse_state_result(resp.body_text())
 
-    def whoami(self, on_behalf_of: Optional[String] = None) -> WhoamiResult:
+    def whoami(self, on_behalf_of: Optional[String] = None) raises -> WhoamiResult:
         var resp = self.conn.request(
             "GET", self._path("/me"), on_behalf_of=on_behalf_of
         )
         return parse_whoami_result(resp.body_text())
 
-    def profile(self, on_behalf_of: Optional[String] = None) -> ProfileResult:
+    def profile(self, on_behalf_of: Optional[String] = None) raises -> ProfileResult:
         var resp = self.conn.request(
             "GET", self._path("/profile"), on_behalf_of=on_behalf_of
         )
         return parse_profile_result(resp.body_text())
 
-    def health(self) -> JsonValue:
+    def health(self) raises -> JsonValue:
         """Liveness probe. Not context-scoped; hits `/api/v1/health`."""
         var resp = self.conn.request("GET", "/api/v1/health")
         return parse_json(resp.body_text())

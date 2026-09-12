@@ -24,7 +24,7 @@ def _root_creds() -> List[UInt8]:
     return codec.encode_map(pairs)
 
 
-def test_http_engine_builds():
+def test_http_engine_builds() raises:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "http://localhost:8000/rpc",
@@ -33,7 +33,7 @@ def test_http_engine_builds():
     assert_true(client.is_connected())
 
 
-def test_http_query_returns_ok():
+def test_http_query_returns_ok() raises:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "http://localhost:8000/rpc",
@@ -47,7 +47,7 @@ def test_http_query_returns_ok():
     assert_true(resp.is_ok())
 
 
-def test_http_query_returns_ok_json():
+def test_http_query_returns_ok_json() raises:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "http://localhost:8000/rpc",
@@ -62,7 +62,7 @@ def test_http_query_returns_ok_json():
     assert_true(resp.is_ok())
 
 
-def test_http_close_resets_state():
+def test_http_close_resets_state() raises:
     var client = AsyncSurrealClient()
     _ = client.connect("http://localhost:8000/rpc")
     assert_true(client.is_connected())
@@ -73,7 +73,7 @@ def test_http_close_resets_state():
 # ---------- WebSocket ----------
 
 
-def test_ws_signin_and_query():
+def test_ws_signin_and_query() raises:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "ws://localhost:8000/rpc",
@@ -90,7 +90,7 @@ def test_ws_signin_and_query():
     assert_true(resp.is_ok())
 
 
-def _ws_client_root() -> AsyncSurrealClient:
+def _ws_client_root() raises -> AsyncSurrealClient:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "ws://localhost:8000/rpc",
@@ -107,7 +107,7 @@ def _ws_client_root() -> AsyncSurrealClient:
     return client^
 
 
-def _http_client_root() -> AsyncSurrealClient:
+def _http_client_root() raises -> AsyncSurrealClient:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "http://localhost:8000/rpc",
@@ -121,7 +121,7 @@ def _http_client_root() -> AsyncSurrealClient:
     return client^
 
 
-def test_ws_transaction_commit_persists():
+def test_ws_transaction_commit_persists() raises:
     """Handle buffers two CREATEs; commit() flushes them in one
     multi-statement query. Rows are visible on a fresh connection."""
     var client = _ws_client_root()
@@ -141,7 +141,7 @@ def test_ws_transaction_commit_persists():
     assert_true(raw.find("person:bob") >= 0)
 
 
-def test_ws_transaction_cancel_rolls_back():
+def test_ws_transaction_cancel_rolls_back() raises:
     """cancel() drops the buffered statements before they're sent, so a
     later SELECT must not see the row."""
     var client = _ws_client_root()
@@ -158,7 +158,7 @@ def test_ws_transaction_cancel_rolls_back():
     assert_true(raw.find("widget:gizmo") < 0)
 
 
-def test_http_transaction_via_handle():
+def test_http_transaction_via_handle() raises:
     """Same handle, HTTP transport. The buffered statements flush as one
     `transaction_multi` call when commit() runs."""
     var client = _http_client_root()
@@ -178,7 +178,7 @@ def test_http_transaction_via_handle():
     assert_true(raw.find("car:b") >= 0)
 
 
-def test_http_transaction_multi_commit_persists():
+def test_http_transaction_multi_commit_persists() raises:
     """`transaction_multi` is the imperative one-shot form: wraps the
     supplied statements in BEGIN/COMMIT and sends them as one query."""
     var client = _http_client_root()
@@ -197,7 +197,7 @@ def test_http_transaction_multi_commit_persists():
     assert_true(raw.find("truck:b") >= 0)
 
 
-def test_http_transaction_inline_cancel_rolls_back():
+def test_http_transaction_inline_cancel_rolls_back() raises:
     """A hand-written `BEGIN; ... ; CANCEL;` batch commits nothing."""
     var client = _http_client_root()
     _ = client.query("REMOVE TABLE bolt;")
@@ -215,5 +215,5 @@ def test_http_transaction_inline_cancel_rolls_back():
     assert_true(raw.find("bolt:x") < 0)
 
 
-def main():
+def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

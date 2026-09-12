@@ -20,11 +20,11 @@ from .scope import scope_paths
 from .util import QueryString, body_or_none, quote_component
 
 
-fn _ctx_base(context: String) -> String:
+def _ctx_base(context: String) -> String:
     return "/api/v1/" + quote_component(context)
 
 
-fn _append_str(mut buf: List[UInt8], s: String):
+def _append_str(mut buf: List[UInt8], s: String):
     for b in s.as_bytes():
         buf.append(b)
 
@@ -54,7 +54,7 @@ struct DocumentKeywords(Copyable, Movable):
         page: Optional[Int] = None,
         page_size: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var qs = QueryString()
         qs.add_str("q", q)
         qs.add_int("minDocumentCount", min_document_count)
@@ -68,7 +68,7 @@ struct DocumentKeywords(Copyable, Movable):
 
     def get(
         self, normalised: String, on_behalf_of: Optional[String] = None
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "GET",
             self.base + "/" + quote_component(normalised),
@@ -82,7 +82,7 @@ struct DocumentKeywords(Copyable, Movable):
         k: Optional[Int] = None,
         threshold: Optional[Float64] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var b = JsonBuilder()
         b.field_str("query", query)
         if k:
@@ -99,7 +99,7 @@ struct DocumentKeywords(Copyable, Movable):
 
     def for_document(
         self, doc_id: String, on_behalf_of: Optional[String] = None
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "GET",
             self.docs_base + "/" + quote_component(doc_id) + "/keywords",
@@ -129,7 +129,7 @@ struct Documents(Copyable, Movable):
         title: Optional[String] = None,
         source: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> UploadResult:
+    ) raises -> UploadResult:
         """Upload a document as `multipart/form-data`. The `file` part carries
         the bytes and MIME type; an optional `metadata` part carries `title`
         and `source`."""
@@ -177,7 +177,7 @@ struct Documents(Copyable, Movable):
 
     def get(
         self, doc_id: String, on_behalf_of: Optional[String] = None
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "GET",
             self.base + "/" + quote_component(doc_id),
@@ -185,7 +185,7 @@ struct Documents(Copyable, Movable):
         )
         return parse_json(resp.body_text())
 
-    def delete(self, doc_id: String, on_behalf_of: Optional[String] = None):
+    def delete(self, doc_id: String, on_behalf_of: Optional[String] = None) raises:
         _ = self.conn.request(
             "DELETE",
             self.base + "/" + quote_component(doc_id),
@@ -199,7 +199,7 @@ struct Documents(Copyable, Movable):
         page: Optional[Int] = None,
         page_size: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var qs = QueryString()
         qs.add_str("status", status)
         qs.add_str("mime_type", mime_type)
@@ -219,7 +219,7 @@ struct Documents(Copyable, Movable):
         expand_graph: Optional[Bool] = None,
         filter_json: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var b = JsonBuilder()
         b.field_str("query", query)
         if k:
@@ -242,7 +242,7 @@ struct Documents(Copyable, Movable):
 
     def fetch_raw(
         self, doc_id: String, on_behalf_of: Optional[String] = None
-    ) -> List[UInt8]:
+    ) raises -> List[UInt8]:
         """Fetch a document's original bytes (`GET /documents/{id}/raw`)."""
         var resp = self.conn.request(
             "GET",
@@ -254,7 +254,7 @@ struct Documents(Copyable, Movable):
 
     def reprocess(
         self, doc_id: String, on_behalf_of: Optional[String] = None
-    ) -> UploadResult:
+    ) raises -> UploadResult:
         var resp = self.conn.request(
             "PUT",
             self.base + "/" + quote_component(doc_id),
@@ -264,7 +264,7 @@ struct Documents(Copyable, Movable):
 
     def recompute_links(
         self, on_behalf_of: Optional[String] = None
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "POST", self.base + "/recompute-links", on_behalf_of=on_behalf_of
         )
@@ -276,7 +276,7 @@ struct Documents(Copyable, Movable):
         page: Optional[Int] = None,
         page_size: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var qs = QueryString()
         qs.add_int("page", page)
         qs.add_int("page_size", page_size)
@@ -307,7 +307,7 @@ struct Sessions(Copyable, Movable):
         scope: List[String] = List[String](),
         metadata_json: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var b = JsonBuilder()
         var norm = scope_paths(scope)
         if len(norm) > 0:
@@ -322,7 +322,7 @@ struct Sessions(Copyable, Movable):
         )
         return parse_json(resp.body_text())
 
-    def delete(self, session_id: String, on_behalf_of: Optional[String] = None):
+    def delete(self, session_id: String, on_behalf_of: Optional[String] = None) raises:
         _ = self.conn.request(
             "DELETE",
             self.base + "/" + quote_component(session_id),
@@ -334,7 +334,7 @@ struct Sessions(Copyable, Movable):
         session_id: String,
         query: String,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var b = JsonBuilder()
         b.field_str("query", query)
         var resp = self.conn.request(
@@ -351,7 +351,7 @@ struct Sessions(Copyable, Movable):
         limit: Optional[Int] = None,
         offset: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var qs = QueryString()
         qs.add_int("limit", limit)
         qs.add_int("offset", offset)
@@ -381,7 +381,7 @@ struct Entities(Copyable, Movable):
         self,
         entity_type: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var qs = QueryString()
         qs.add_str("type", entity_type)
         var resp = self.conn.request(
@@ -394,7 +394,7 @@ struct Entities(Copyable, Movable):
         entity_type: String,
         entity_name: String,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "GET",
             self.base
@@ -411,7 +411,7 @@ struct Entities(Copyable, Movable):
         entity_type: String,
         entity_name: String,
         on_behalf_of: Optional[String] = None,
-    ):
+    ) raises:
         _ = self.conn.request(
             "DELETE",
             self.base
@@ -428,7 +428,7 @@ struct Entities(Copyable, Movable):
         entity_name: String,
         key: String,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "GET",
             self.base
@@ -462,7 +462,7 @@ struct Scopes(Copyable, Movable):
         description: Optional[String] = None,
         display_name: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var b = JsonBuilder()
         b.field_str("path", path)
         if description:
@@ -474,13 +474,13 @@ struct Scopes(Copyable, Movable):
         )
         return parse_json(resp.body_text())
 
-    def list(self, on_behalf_of: Optional[String] = None) -> JsonValue:
+    def list(self, on_behalf_of: Optional[String] = None) raises -> JsonValue:
         var resp = self.conn.request(
             "GET", self.base, on_behalf_of=on_behalf_of
         )
         return parse_json(resp.body_text())
 
-    def delete(self, path: String, on_behalf_of: Optional[String] = None):
+    def delete(self, path: String, on_behalf_of: Optional[String] = None) raises:
         var qs = QueryString()
         qs.add_str("path", Optional(path))
         _ = self.conn.request(
@@ -491,7 +491,7 @@ struct Scopes(Copyable, Movable):
         self,
         path: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var b = JsonBuilder()
         if path:
             b.field_str("path", path.value())
@@ -517,7 +517,7 @@ struct Principals(Copyable, Movable):
         self.base = _ctx_base(context) + "/principals"
         self.conn = conn^
 
-    def list(self, on_behalf_of: Optional[String] = None) -> JsonValue:
+    def list(self, on_behalf_of: Optional[String] = None) raises -> JsonValue:
         var resp = self.conn.request(
             "GET", self.base, on_behalf_of=on_behalf_of
         )
@@ -525,7 +525,7 @@ struct Principals(Copyable, Movable):
 
     def get(
         self, principal_id: String, on_behalf_of: Optional[String] = None
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "GET",
             self.base + "/" + quote_component(principal_id),
@@ -545,7 +545,7 @@ struct Principals(Copyable, Movable):
         path: String,
         verbs: List[String],
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "POST",
             self.base + "/" + quote_component(principal_id) + "/grants",
@@ -560,7 +560,7 @@ struct Principals(Copyable, Movable):
         path: String,
         verbs: List[String],
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "DELETE",
             self.base + "/" + quote_component(principal_id) + "/grants",
@@ -575,7 +575,7 @@ struct Principals(Copyable, Movable):
         path: String,
         as_of: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var qs = QueryString()
         qs.add_str("path", Optional(path))
         qs.add_str("asOf", as_of)
@@ -607,7 +607,7 @@ struct Keys(Copyable, Movable):
         grants_json: Optional[String] = None,
         ttl_seconds: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var b = JsonBuilder()
         if name:
             b.field_str("name", name.value())
@@ -624,13 +624,13 @@ struct Keys(Copyable, Movable):
         )
         return parse_json(resp.body_text())
 
-    def list(self, on_behalf_of: Optional[String] = None) -> JsonValue:
+    def list(self, on_behalf_of: Optional[String] = None) raises -> JsonValue:
         var resp = self.conn.request(
             "GET", self.base, on_behalf_of=on_behalf_of
         )
         return parse_json(resp.body_text())
 
-    def delete(self, key_name: String, on_behalf_of: Optional[String] = None):
+    def delete(self, key_name: String, on_behalf_of: Optional[String] = None) raises:
         _ = self.conn.request(
             "DELETE",
             self.base + "/" + quote_component(key_name),
@@ -642,7 +642,7 @@ struct Keys(Copyable, Movable):
         key_name: String,
         ttl_seconds: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var qs = QueryString()
         qs.add_int("ttlSeconds", ttl_seconds)
         var resp = self.conn.request(
@@ -669,7 +669,7 @@ struct Traces(Copyable, Movable):
 
     def list(
         self, limit: Optional[Int] = None, on_behalf_of: Optional[String] = None
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var qs = QueryString()
         qs.add_int("limit", limit)
         var resp = self.conn.request(
@@ -679,7 +679,7 @@ struct Traces(Copyable, Movable):
 
     def get(
         self, trace_id: String, on_behalf_of: Optional[String] = None
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var resp = self.conn.request(
             "GET",
             self.base + "/" + quote_component(trace_id),
@@ -687,7 +687,7 @@ struct Traces(Copyable, Movable):
         )
         return parse_json(resp.body_text())
 
-    def stats(self, on_behalf_of: Optional[String] = None) -> JsonValue:
+    def stats(self, on_behalf_of: Optional[String] = None) raises -> JsonValue:
         var resp = self.conn.request(
             "GET", self.base + "/stats", on_behalf_of=on_behalf_of
         )
@@ -707,13 +707,13 @@ struct Lifecycle(Copyable, Movable):
         self.base = _ctx_base(context)
         self.conn = conn^
 
-    def decay(self, on_behalf_of: Optional[String] = None) -> JsonValue:
+    def decay(self, on_behalf_of: Optional[String] = None) raises -> JsonValue:
         var resp = self.conn.request(
             "POST", self.base + "/lifecycle/decay", on_behalf_of=on_behalf_of
         )
         return parse_json(resp.body_text())
 
-    def expire(self, on_behalf_of: Optional[String] = None) -> JsonValue:
+    def expire(self, on_behalf_of: Optional[String] = None) raises -> JsonValue:
         var resp = self.conn.request(
             "POST", self.base + "/lifecycle/expire", on_behalf_of=on_behalf_of
         )
@@ -725,7 +725,7 @@ struct Lifecycle(Copyable, Movable):
         duplicate_threshold: Optional[Float64] = None,
         max_results: Optional[Int] = None,
         on_behalf_of: Optional[String] = None,
-    ) -> JsonValue:
+    ) raises -> JsonValue:
         var b = JsonBuilder()
         if check:
             b.field_str("check", check.value())

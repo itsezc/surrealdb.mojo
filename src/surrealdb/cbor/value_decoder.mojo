@@ -1,12 +1,12 @@
 from std.collections import List, Optional
-from memory import bitcast
+from std.memory import bitcast
 
 from .codec import CborCodec
 from .tags import CborTags
 from ..value.types import DateTime, Duration, RecordId, Table, Uuid
 
 
-struct DecodedValue(Copyable, Movable):
+struct DecodedValue(Copyable, Movable, Deinitable):
     var kind: String
     var bool_val: Bool
     var int_val: Int
@@ -16,6 +16,11 @@ struct DecodedValue(Copyable, Movable):
     var array_items: List[DecodedValue]
     var tag_num: Int
     var tagged_items: List[DecodedValue]
+
+    # Mojo 1.0 resolves Deinitable structurally, so a self-referential
+    # field (List[Self]) needs an explicit __deinit__ to break the cycle.
+    def __deinit__(deinit self):
+        pass
 
     def __init__(out self):
         self.kind = "null"
@@ -225,7 +230,7 @@ struct CborValueDecoder:
 
         return Tuple(DecodedValue.null(), self.codec._item_end(payload, at))
 
-    def to_record_id(self, v: DecodedValue) -> RecordId:
+    def to_record_id(self, v: DecodedValue) raises -> RecordId:
         if v.kind != "tagged" or v.tag_num != CborTags.RECORD_ID:
             raise Error("DecodedValue is not a RecordId (tag " + String(CborTags.RECORD_ID) + ")")
         if len(v.tagged_items) == 0:
@@ -237,14 +242,14 @@ struct CborValueDecoder:
         var record_id = inner.array_items[1].text_val
         return RecordId(table_name, record_id)
 
-    def to_uuid(self, v: DecodedValue) -> Uuid:
+    def to_uuid(self, v: DecodedValue) raises -> Uuid:
         if v.kind != "tagged" or v.tag_num != CborTags.UUID_STRING:
             raise Error("DecodedValue is not a UUID (tag " + String(CborTags.UUID_STRING) + ")")
         if len(v.tagged_items) == 0:
             raise Error("UUID tag has no inner value")
         return Uuid(v.tagged_items[0].text_val)
 
-    def to_datetime(self, v: DecodedValue) -> DateTime:
+    def to_datetime(self, v: DecodedValue) raises -> DateTime:
         if v.kind != "tagged" or v.tag_num != CborTags.CUSTOM_DATETIME:
             raise Error("DecodedValue is not a DateTime (tag " + String(CborTags.CUSTOM_DATETIME) + ")")
         if len(v.tagged_items) == 0:
@@ -256,7 +261,7 @@ struct CborValueDecoder:
             return DateTime(inner.int_val, 0)
         raise Error("DateTime inner value has unexpected format")
 
-    def to_duration(self, v: DecodedValue) -> Duration:
+    def to_duration(self, v: DecodedValue) raises -> Duration:
         if v.kind != "tagged" or v.tag_num != CborTags.DURATION_STRING:
             raise Error("DecodedValue is not a Duration (tag " + String(CborTags.DURATION_STRING) + ")")
         if len(v.tagged_items) == 0:

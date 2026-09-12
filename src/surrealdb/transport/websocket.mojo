@@ -32,6 +32,7 @@ from ._ws_frame import (
     try_parse_frame,
 )
 from .engine_trait import EngineCapabilities
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
 struct LiveNotificationRaw(Copyable, Movable):
@@ -80,10 +81,10 @@ struct WebSocketTransport(Copyable, Movable):
 
     # ----- engine API ----------------------------------------------------
 
-    def connect(mut self):
+    def connect(mut self) raises:
         if self.connected:
             return
-        if len(self.endpoint) == 0:
+        if self.endpoint.byte_length() == 0:
             fail_connection("websocket endpoint is empty")
 
         var is_tls = False
@@ -92,23 +93,22 @@ struct WebSocketTransport(Copyable, Movable):
         if self.endpoint.startswith("wss://"):
             is_tls = True
             default_port = UInt16(443)
-            rest = String(self.endpoint[6:len(self.endpoint)])
-            @parameter
-            if not https_built():
+            rest = byte_str(self.endpoint, 6, self.endpoint.byte_length())
+            comptime if not https_built():
                 fail_connection(
                     "wss:// transport requires building with `-D HTTPS=1`"
                     " and `-Xlinker -lssl -Xlinker -lcrypto`"
                 )
         elif self.endpoint.startswith("ws://"):
-            rest = String(self.endpoint[5:len(self.endpoint)])
+            rest = byte_str(self.endpoint, 5, self.endpoint.byte_length())
         else:
             fail_connection("unsupported websocket scheme: " + self.endpoint)
             rest = String("")
 
         # Extract host:port and path.
         var slash = -1
-        for i in range(len(rest)):
-            if rest[i:i + 1] == "/":
+        for i in range(rest.byte_length()):
+            if matches_at(rest, i, "/"):
                 slash = i
                 break
         var hostport: String
@@ -117,12 +117,12 @@ struct WebSocketTransport(Copyable, Movable):
             hostport = rest^
             path = "/"
         else:
-            hostport = String(rest[0:slash])
-            path = String(rest[slash:len(rest)])
+            hostport = (byte_str(rest, 0, slash))
+            path = (byte_str(rest, slash, rest.byte_length()))
 
         var colon = -1
-        for i in range(len(hostport)):
-            if hostport[i:i + 1] == ":":
+        for i in range(hostport.byte_length()):
+            if matches_at(hostport, i, ":"):
                 colon = i
                 break
         var host: String
@@ -131,23 +131,22 @@ struct WebSocketTransport(Copyable, Movable):
             host = hostport^
             port = default_port
         else:
-            host = String(hostport[0:colon])
-            var p = atol(String(hostport[colon + 1:len(hostport)]))
+            host = (byte_str(hostport, 0, colon))
+            var p = atol((byte_str(hostport, colon + 1, hostport.byte_length())))
             if p <= 0 or p > 65535:
                 fail_connection("invalid ws port")
             port = UInt16(p)
 
         self.fd = tcp_connect_fd(host, port, timeout_seconds=30)
         if is_tls:
-            @parameter
-            if https_built():
+            comptime if https_built():
                 var pair = tls_open_session(host, self.fd, self.tls_insecure)
                 self.tls_ctx = pair[0]
                 self.tls_ssl = pair[1]
         self._handshake(host, port, path)
         self.connected = True
 
-    def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
+    def round_trip(mut self, payload: List[UInt8]) raises -> List[UInt8]:
         if not self.connected:
             self.connect()
 
@@ -237,22 +236,20 @@ struct WebSocketTransport(Copyable, Movable):
 
     # ----- internals -----------------------------------------------------
 
-    def _raw_write(mut self, data: Span[UInt8]):
-        @parameter
-        if https_built():
+    def _raw_write(mut self, data: Span[UInt8, _]) raises:
+        comptime if https_built():
             if self.tls_ssl != 0:
                 tls_write_all(self.tls_ssl, data)
                 return
         tcp_write_all(self.fd, data)
 
-    def _raw_read(mut self, mut buf: List[UInt8], max_bytes: Int) -> Int:
-        @parameter
-        if https_built():
+    def _raw_read(mut self, mut buf: List[UInt8], max_bytes: Int) raises -> Int:
+        comptime if https_built():
             if self.tls_ssl != 0:
                 return tls_read_some(self.tls_ssl, buf, max_bytes)
         return tcp_read_some(self.fd, buf, max_bytes)
 
-    def _handshake(mut self, host: String, port: UInt16, path: String):
+    def _handshake(mut self, host: String, port: UInt16, path: String) raises:
         var req = String("GET ") + path + " HTTP/1.1\r\n"
         req += "Host: " + host + ":" + String(port) + "\r\n"
         req += "Upgrade: websocket\r\n"
@@ -303,7 +300,7 @@ struct WebSocketTransport(Copyable, Movable):
         for i in range(header_end, len(raw)):
             self.receive_buffer.append(raw[i])
 
-    def _recv_frame(mut self) -> Tuple[UInt8, List[UInt8]]:
+    def _recv_frame(mut self) raises -> Tuple[UInt8, List[UInt8]]:
         while True:
             var parsed = try_parse_frame(self.receive_buffer)
             if parsed:
@@ -415,45 +412,45 @@ def _cbor_is_notification(payload: List[UInt8]) -> Bool:
     return not id
 
 
-fn _json_first_id(payload: List[UInt8]) -> String:
+def _json_first_id(payload: List[UInt8]) -> String:
     var s = String(unsafe_from_utf8=Span(payload))
     var p = s.find('"id":')
     if p < 0:
         return ""
     var i = p + 5
-    while i < len(s) and (s[i:i + 1] == " " or s[i:i + 1] == "\t"):
+    while i < s.byte_length() and (matches_at(s, i, " ") or matches_at(s, i, "\t")):
         i += 1
-    if i >= len(s) or s[i:i + 1] != '"':
+    if i >= s.byte_length() or not matches_at(s, i, '"'):
         return ""
     i += 1
     var out = String("")
-    while i < len(s) and s[i:i + 1] != '"':
-        out += s[i:i + 1]
+    while i < s.byte_length() and not matches_at(s, i, '"'):
+        out += byte_str(s, i, i + 1)
         i += 1
     return out^
 
 
-fn _json_envelope_id(payload: List[UInt8]) -> Optional[String]:
+def _json_envelope_id(payload: List[UInt8]) -> Optional[String]:
     var s = String(unsafe_from_utf8=Span(payload))
     var p = s.find('"id":')
     if p < 0:
         return None
     var i = p + 5
-    while i < len(s) and (s[i:i + 1] == " " or s[i:i + 1] == "\t"):
+    while i < s.byte_length() and (matches_at(s, i, " ") or matches_at(s, i, "\t")):
         i += 1
-    if i + 4 <= len(s) and s[i:i + 4] == "null":
+    if i + 4 <= s.byte_length() and matches_at(s, i, "null"):
         return None
-    if i >= len(s) or s[i:i + 1] != '"':
+    if i >= s.byte_length() or not matches_at(s, i, '"'):
         return None
     i += 1
     var out = String("")
-    while i < len(s) and s[i:i + 1] != '"':
-        out += s[i:i + 1]
+    while i < s.byte_length() and not matches_at(s, i, '"'):
+        out += byte_str(s, i, i + 1)
         i += 1
     return Optional(out^)
 
 
-fn _json_is_notification(payload: List[UInt8]) -> Bool:
+def _json_is_notification(payload: List[UInt8]) -> Bool:
     var s = String(unsafe_from_utf8=Span(payload))
     return s.find('"id":null') >= 0
 
@@ -468,21 +465,21 @@ def _json_parse_notification(payload: List[UInt8]) -> Optional[LiveNotificationR
         return None
     var query_id = _extract_string_field(s, result_pos, "id")
     var action = _extract_string_field(s, result_pos, "action")
-    if len(action) == 0:
+    if action.byte_length() == 0:
         action = "UPDATE"
     return Optional(LiveNotificationRaw(
         query_id=query_id^, action=action^, record_raw=payload.copy()
     ))
 
 
-fn _extract_string_field(s: String, start: Int, field: String) -> String:
+def _extract_string_field(s: String, start: Int, field: String) -> String:
     var needle = String('"') + field + '":"'
     var p = s.find(needle, start)
     if p < 0:
         return ""
-    var i = p + len(needle)
+    var i = p + needle.byte_length()
     var out = String("")
-    while i < len(s) and s[i:i + 1] != '"':
-        out += s[i:i + 1]
+    while i < s.byte_length() and not matches_at(s, i, '"'):
+        out += byte_str(s, i, i + 1)
         i += 1
     return out^
