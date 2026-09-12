@@ -14,7 +14,7 @@ from surrealdb import AsyncSurrealClient, CborCodec, ConnectOptions
 # `pixi run test-integration-https`.
 
 
-def test_https_engine_builds():
+def test_https_engine_builds() raises:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "https://localhost:8443/rpc",
@@ -28,7 +28,7 @@ def test_https_engine_builds():
     assert_true(client.is_connected())
 
 
-def test_https_health_roundtrip():
+def test_https_health_roundtrip() raises:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "https://localhost:8443/rpc",
@@ -43,7 +43,7 @@ def test_https_health_roundtrip():
     assert_true(resp.is_ok())
 
 
-def test_https_query_returns_ok():
+def test_https_query_returns_ok() raises:
     var client = AsyncSurrealClient()
     _ = client.connect(
         "https://localhost:8443/rpc",
@@ -58,7 +58,7 @@ def test_https_query_returns_ok():
     assert_true(resp.is_ok())
 
 
-def test_wss_signin_and_query():
+def test_wss_signin_and_query() raises:
     """End-to-end wss:// flow: TLS handshake, WebSocket upgrade over TLS,
     signin via the WS session, and a basic query."""
     var client = AsyncSurrealClient()
@@ -82,5 +82,5 @@ def test_wss_signin_and_query():
     assert_true(resp.is_ok())
 
 
-def main():
+def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

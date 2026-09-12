@@ -68,14 +68,14 @@ struct FileRef(Copyable, Movable):
         self.key = key
 
 
-struct BoundIncluded(Copyable, Movable):
+struct BoundIncluded(Copyable, Movable, ImplicitlyCopyable):
     var value: String
 
     def __init__(out self, value: String):
         self.value = value
 
 
-struct BoundExcluded(Copyable, Movable):
+struct BoundExcluded(Copyable, Movable, ImplicitlyCopyable):
     var value: String
 
     def __init__(out self, value: String):

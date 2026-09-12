@@ -3,6 +3,7 @@ from std.collections import List, Optional
 from ..errors import fail_connection, fail_protocol
 from ._socket import TcpSocket
 from ._tls import TlsConnection, https_built
+from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
 struct HttpUrl(Copyable, Movable):
@@ -18,7 +19,7 @@ struct HttpUrl(Copyable, Movable):
         self.path = path
 
 
-def parse_http_url(url: String) -> HttpUrl:
+def parse_http_url(url: String) raises -> HttpUrl:
     """Both schemes parse on every build; the HTTPS-not-built error is
     raised later in `http_post_cbor` for a clearer message."""
     var rest: String
@@ -26,19 +27,19 @@ def parse_http_url(url: String) -> HttpUrl:
     var default_port: UInt16
     if url.startswith("http://"):
         scheme = "http"
-        rest = String(url[7:len(url)])
+        rest = (byte_str(url, 7, url.byte_length()))
         default_port = UInt16(80)
     elif url.startswith("https://"):
         scheme = "https"
-        rest = String(url[8:len(url)])
+        rest = (byte_str(url, 8, url.byte_length()))
         default_port = UInt16(443)
     else:
         fail_connection("unsupported url scheme (expected http:// or https://): " + url)
         return HttpUrl("", "", UInt16(0), "")
 
     var slash = -1
-    for i in range(len(rest)):
-        if rest[i:i + 1] == "/":
+    for i in range(rest.byte_length()):
+        if matches_at(rest, i, "/"):
             slash = i
             break
 
@@ -48,12 +49,12 @@ def parse_http_url(url: String) -> HttpUrl:
         hostport = rest^
         path = "/"
     else:
-        hostport = String(rest[0:slash])
-        path = String(rest[slash:len(rest)])
+        hostport = (byte_str(rest, 0, slash))
+        path = (byte_str(rest, slash, rest.byte_length()))
 
     var colon = -1
-    for i in range(len(hostport)):
-        if hostport[i:i + 1] == ":":
+    for i in range(hostport.byte_length()):
+        if matches_at(hostport, i, ":"):
             colon = i
             break
 
@@ -63,8 +64,8 @@ def parse_http_url(url: String) -> HttpUrl:
         host = hostport^
         port = default_port
     else:
-        host = String(hostport[0:colon])
-        var p = atol(String(hostport[colon + 1:len(hostport)]))
+        host = (byte_str(hostport, 0, colon))
+        var p = atol((byte_str(hostport, colon + 1, hostport.byte_length())))
         if p <= 0 or p > 65535:
             fail_connection("invalid http port: " + String(p))
             return HttpUrl("", "", UInt16(0), "")
@@ -90,54 +91,54 @@ def _find_double_crlf(buf: List[UInt8]) -> Int:
     return -1
 
 
-def _parse_status_line(line: String) -> Int:
+def _parse_status_line(line: String) raises -> Int:
     # `HTTP/1.x <status> <reason>` -> status, or -1 on garbage.
     var sp1 = -1
-    for i in range(len(line)):
-        if line[i:i + 1] == " ":
+    for i in range(line.byte_length()):
+        if matches_at(line, i, " "):
             sp1 = i
             break
     if sp1 < 0:
         return -1
-    var rest = String(line[sp1 + 1:len(line)])
+    var rest = (byte_str(line, sp1 + 1, line.byte_length()))
     var sp2 = -1
-    for i in range(len(rest)):
-        if rest[i:i + 1] == " ":
+    for i in range(rest.byte_length()):
+        if matches_at(rest, i, " "):
             sp2 = i
             break
     var code_str: String
     if sp2 < 0:
         code_str = rest^
     else:
-        code_str = String(rest[0:sp2])
+        code_str = (byte_str(rest, 0, sp2))
     return atol(code_str)
 
 
 def _header_value(headers: String, name_lower: String) -> Optional[String]:
     """`name_lower` must already be lowercase."""
     var i = 0
-    while i < len(headers):
+    while i < headers.byte_length():
         var eol = -1
-        for j in range(i, len(headers) - 1):
-            if headers[j:j + 1] == "\r" and headers[j + 1:j + 2] == "\n":
+        for j in range(i, headers.byte_length() - 1):
+            if matches_at(headers, j, "\r") and matches_at(headers, j + 1, "\n"):
                 eol = j
                 break
         if eol < 0:
-            eol = len(headers)
-        var line = String(headers[i:eol])
+            eol = headers.byte_length()
+        var line = (byte_str(headers, i, eol))
         var colon = -1
-        for j in range(len(line)):
-            if line[j:j + 1] == ":":
+        for j in range(line.byte_length()):
+            if matches_at(line, j, ":"):
                 colon = j
                 break
         if colon > 0:
-            var key = String(line[0:colon]).lower()
+            var key = (byte_str(line, 0, colon)).lower()
             if key == name_lower:
-                var v = String(line[colon + 1:len(line)])
+                var v = (byte_str(line, colon + 1, line.byte_length()))
                 var start = 0
-                while start < len(v) and v[start:start + 1] == " ":
+                while start < v.byte_length() and matches_at(v, start, " "):
                     start += 1
-                return Optional(String(v[start:len(v)]))
+                return Optional((byte_str(v, start, v.byte_length())))
         i = eol + 2
 
     return None
@@ -172,7 +173,7 @@ def _drive_tcp(
     head: String,
     body: List[UInt8],
     timeout_s: Int,
-) -> List[UInt8]:
+) raises -> List[UInt8]:
     var sock = TcpSocket(url.host, url.port, timeout_seconds=timeout_s)
     sock.write_all(Span(head.as_bytes()))
     sock.write_all(Span(body))
@@ -210,17 +211,15 @@ def _drive_tls(
     body: List[UInt8],
     timeout_s: Int,
     tls_insecure: Bool,
-) -> List[UInt8]:
-    @parameter
-    if not https_built():
+) raises -> List[UInt8]:
+    comptime if not https_built():
         fail_connection(
             "https transport requires building with `-D HTTPS=1` and"
             " `-Xlinker -lssl -Xlinker -lcrypto`"
         )
         return List[UInt8]()
 
-    @parameter
-    if https_built():
+    comptime if https_built():
         var conn = TlsConnection(
             url.host,
             url.port,
@@ -268,7 +267,7 @@ def http_post_cbor(
     timeout_ms: Int,
     tls_insecure: Bool = False,
     content_type: String = "application/cbor",
-) -> Tuple[Int, List[UInt8]]:
+) raises -> Tuple[Int, List[UInt8]]:
     """Connection: close + Content-Length framing only. No chunked encoding."""
     var timeout_s = timeout_ms // 1000
     if timeout_s < 1:

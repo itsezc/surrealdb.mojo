@@ -3,16 +3,16 @@
 # passed around as Int because Mojo's dynamic call machinery rejects
 # parametric pointer types; on 64-bit targets that matches the C ABI.
 
-from sys.ffi import external_call
-from sys.param_env import is_defined
-from memory import UnsafePointer
+from std.ffi import external_call
+from std.sys import is_defined
+from std.memory import Pointer
 
 from ..errors import fail_connection
 from ._socket import TcpSocket
 
 
 @parameter
-fn https_built() -> Bool:
+def https_built() -> Bool:
     return is_defined["HTTPS"]()
 
 
@@ -21,18 +21,16 @@ comptime _TLSEXT_NAMETYPE_host_name: Int = 0
 comptime _SSL_VERIFY_PEER: Int32 = 1
 
 
-def tls_open_session(host: String, fd: Int32, insecure: Bool) -> Tuple[Int, Int]:
+def tls_open_session(host: String, fd: Int32, insecure: Bool) raises -> Tuple[Int, Int]:
     """Returns (ctx, ssl). Raises if `-D HTTPS=1` wasn't set."""
-    @parameter
-    if not https_built():
+    comptime if not https_built():
         fail_connection(
             "https transport requires building with `-D HTTPS=1` and"
             " `-Xlinker -lssl -Xlinker -lcrypto`"
         )
         return Tuple(0, 0)
 
-    @parameter
-    if https_built():
+    comptime if https_built():
         var method = external_call["TLS_client_method", Int]()
         if method == 0:
             fail_connection("TLS_client_method returned null")
@@ -88,14 +86,12 @@ def tls_open_session(host: String, fd: Int32, insecure: Bool) -> Tuple[Int, Int]
     return Tuple(0, 0)
 
 
-def tls_write_all(ssl: Int, data: Span[UInt8]):
-    @parameter
-    if not https_built():
+def tls_write_all(ssl: Int, data: Span[UInt8, _]) raises:
+    comptime if not https_built():
         fail_connection("https not built")
         return
 
-    @parameter
-    if https_built():
+    comptime if https_built():
         var total = 0
         var n = len(data)
         while total < n:
@@ -112,14 +108,12 @@ def tls_write_all(ssl: Int, data: Span[UInt8]):
             total += Int(sent)
 
 
-def tls_read_some(ssl: Int, mut buf: List[UInt8], max_bytes: Int) -> Int:
-    @parameter
-    if not https_built():
+def tls_read_some(ssl: Int, mut buf: List[UInt8], max_bytes: Int) raises -> Int:
+    comptime if not https_built():
         fail_connection("https not built")
         return 0
 
-    @parameter
-    if https_built():
+    comptime if https_built():
         var tmp = List[UInt8](capacity=max_bytes)
         for _ in range(max_bytes):
             tmp.append(UInt8(0))
@@ -141,9 +135,8 @@ def tls_read_some(ssl: Int, mut buf: List[UInt8], max_bytes: Int) -> Int:
     return 0
 
 
-fn tls_close_session(ssl: Int, ctx: Int):
-    @parameter
-    if https_built():
+def tls_close_session(ssl: Int, ctx: Int):
+    comptime if https_built():
         if ssl != 0:
             _ = external_call["SSL_shutdown", Int32](ssl)
             _ = external_call["SSL_free", Int32](ssl)
@@ -162,29 +155,24 @@ struct TlsConnection(Movable):
         port: UInt16,
         timeout_seconds: Int = 30,
         insecure: Bool = False,
-    ):
+    ) raises:
         var sock = TcpSocket(host, port, timeout_seconds=timeout_seconds)
         var pair = tls_open_session(host, sock.fd, insecure)
         self.ctx = pair[0]
         self.ssl = pair[1]
         self.socket = sock^
 
-    fn __moveinit__(out self, deinit existing: Self):
-        self.ctx = existing.ctx
-        self.ssl = existing.ssl
-        self.socket = existing.socket^
-
-    def write_all(mut self, data: Span[UInt8]):
+    def write_all(mut self, data: Span[UInt8, _]) raises:
         tls_write_all(self.ssl, data)
 
-    def read_some(mut self, mut buf: List[UInt8], max_bytes: Int) -> Int:
+    def read_some(mut self, mut buf: List[UInt8], max_bytes: Int) raises -> Int:
         return tls_read_some(self.ssl, buf, max_bytes)
 
-    fn close(mut self):
+    def close(mut self):
         tls_close_session(self.ssl, self.ctx)
         self.ssl = 0
         self.ctx = 0
         self.socket.close()
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         tls_close_session(self.ssl, self.ctx)

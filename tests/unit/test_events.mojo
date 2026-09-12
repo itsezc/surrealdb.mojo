@@ -4,7 +4,7 @@ from std.collections import Optional
 from surrealdb.events import EventLog, SurrealEvent, SurrealEventKind
 
 
-def test_event_kind_constants():
+def test_event_kind_constants() raises:
     assert_equal(SurrealEventKind.CONNECT, "connect")
     assert_equal(SurrealEventKind.DISCONNECT, "disconnect")
     assert_equal(SurrealEventKind.ERROR, "error")
@@ -12,17 +12,17 @@ def test_event_kind_constants():
     assert_equal(SurrealEventKind.NS_DB_CHANGE, "using")
 
 
-def test_event_to_string_no_detail():
+def test_event_to_string_no_detail() raises:
     var ev = SurrealEvent(kind=SurrealEventKind.CONNECT)
     assert_equal(ev.to_string(), "connect")
 
 
-def test_event_to_string_with_detail():
+def test_event_to_string_with_detail() raises:
     var ev = SurrealEvent(kind=SurrealEventKind.NS_DB_CHANGE, detail=Optional("ns/db"))
     assert_equal(ev.to_string(), "using: ns/db")
 
 
-def test_event_log_push_and_drain():
+def test_event_log_push_and_drain() raises:
     var log = EventLog()
     assert_true(log.is_empty())
 
@@ -39,11 +39,11 @@ def test_event_log_push_and_drain():
     assert_true(log.is_empty())
 
 
-def test_event_log_drain_empty():
+def test_event_log_drain_empty() raises:
     var log = EventLog()
     var events = log.drain()
     assert_equal(len(events), 0)
 
 
-def main():
+def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

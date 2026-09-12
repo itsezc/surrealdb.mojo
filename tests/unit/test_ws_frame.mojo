@@ -9,14 +9,14 @@ from surrealdb.transport._ws_frame import (
 )
 
 
-fn _bytes(s: String) -> List[UInt8]:
+def _bytes(s: String) -> List[UInt8]:
     var out = List[UInt8]()
     for b in s.as_bytes():
         out.append(b)
     return out^
 
 
-def test_build_small_binary_frame():
+def test_build_small_binary_frame() raises:
     var frame = build_client_frame(OPCODE_BINARY, _bytes("hi"))
     # FIN(1) + opcode(2) = 0x82
     assert_equal(frame[0], UInt8(0x82))
@@ -32,7 +32,7 @@ def test_build_small_binary_frame():
     assert_equal(frame[7], UInt8(0x69) ^ UInt8(0x34))  # 'i' ^ mask[1]
 
 
-def test_build_medium_frame_uses_2byte_length():
+def test_build_medium_frame_uses_2byte_length() raises:
     var payload = List[UInt8]()
     for _ in range(200):
         payload.append(UInt8(0xAA))
@@ -45,7 +45,7 @@ def test_build_medium_frame_uses_2byte_length():
     assert_equal(frame[3], UInt8(200))
 
 
-def test_parse_unmasked_server_frame():
+def test_parse_unmasked_server_frame() raises:
     # Server-to-client frame: FIN=1 opcode=2 mask=0 len=3 payload=ABC
     var raw = List[UInt8]()
     raw.append(UInt8(0x82))
@@ -62,7 +62,7 @@ def test_parse_unmasked_server_frame():
     assert_equal(frame.bytes_consumed, 5)
 
 
-def test_parse_returns_none_when_buffer_short():
+def test_parse_returns_none_when_buffer_short() raises:
     var raw = List[UInt8]()
     raw.append(UInt8(0x82))
     raw.append(UInt8(0x03))
@@ -72,7 +72,7 @@ def test_parse_returns_none_when_buffer_short():
     assert_false(Bool(parsed))
 
 
-def test_roundtrip_build_then_parse():
+def test_roundtrip_build_then_parse() raises:
     # Build a client frame, then strip the mask bit so we can parse it
     # as a server-style unmasked frame (the parser handles both, but the
     # XOR-based parsing only un-masks when the mask bit is set).
@@ -87,5 +87,5 @@ def test_roundtrip_build_then_parse():
         assert_equal(got.payload[i], payload[i])
 
 
-def main():
+def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

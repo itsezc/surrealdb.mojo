@@ -35,8 +35,8 @@ struct HttpTransport(Copyable, Movable):
         self.tls_insecure = tls_insecure
         self.format = format
 
-    def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
-        if len(self.endpoint) == 0:
+    def round_trip(mut self, payload: List[UInt8]) raises -> List[UInt8]:
+        if self.endpoint.byte_length() == 0:
             fail_connection("http endpoint is empty")
 
         var url = parse_http_url(self.endpoint)
@@ -64,7 +64,7 @@ struct HttpTransport(Copyable, Movable):
         return body^
 
     def is_connected(self) -> Bool:
-        return len(self.endpoint) > 0
+        return self.endpoint.byte_length() > 0
 
     def close(mut self):
         pass

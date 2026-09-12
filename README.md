@@ -29,8 +29,8 @@ dependencies.
 * `AsyncSurrealClient` and `SurrealClient` with `query`, `create`,
   `update`, `upsert`, `delete`, `insert`, `select`, `merge`, `patch`,
   and `call`. WebSocket clients also get `signin`, `authenticate`,
-  `invalidate`, `begin_transaction`, `commit_transaction`, and
-  `cancel_transaction`. HTTP clients get `transaction_multi(stmts)`
+  `invalidate`, and `begin_transaction`, whose handle carries
+  `commit()` and `cancel()`. HTTP clients get `transaction_multi(stmts)`
   for atomic multi-statement transactions that fit in one request.
 * Query builders: `SelectBuilder`, `CreateBuilder`, `UpdateBuilder`,
   `UpsertBuilder`, `DeleteBuilder`, `InsertBuilder`. The older
@@ -57,7 +57,7 @@ dependencies.
 ## Install
 
 The project uses [pixi](https://pixi.sh/) to manage the Mojo toolchain.
-The only runtime dependency is Mojo itself (pinned to `0.26.1.x`).
+The only runtime dependency is Mojo itself (Mojo 1.0).
 
 ```bash
 git clone https://github.com/surrealdb/surrealdb.mojo
@@ -66,10 +66,10 @@ pixi install
 ```
 
 To use it from your own project, vendor `src/surrealdb` into your Mojo
-package path, or build it into a `.mojopkg`:
+package path, or precompile it:
 
 ```bash
-pixi run check     # produces build/surrealdb.mojopkg
+pixi run check     # produces build/surrealdb.mojoc
 ```
 
 ### Supported platforms
@@ -120,13 +120,13 @@ def main():
 Run it:
 
 ```bash
-pixi run mojo run -I src yourfile.mojo
+pixi run mojo -I src yourfile.mojo
 ```
 
 ## HTTPS
 
 The SDK can talk to SurrealDB over TLS through OpenSSL. The TLS code
-sits behind a comptime gate so that `mojo run` invocations without
+sits behind a comptime gate so that plain `mojo` invocations without
 HTTPS keep working with no OpenSSL on the system.
 
 To use HTTPS, build your program with `mojo build`, define the `HTTPS`
@@ -234,8 +234,7 @@ trait Engine:
 The SDK ships two implementations:
 
 * `HttpTransport` (HTTP/1.1, plus HTTPS when built with `-D HTTPS=1`).
-* `WebSocketTransport` (currently stubbed; raises
-  `UnsupportedFeatureError` on `connect`).
+* `WebSocketTransport` (RFC 6455 over TCP, plus WSS when built with `-D HTTPS=1`).
 
 The client picks one based on the URL scheme via `ActiveEngine`, which
 is a tagged union that holds whichever engine is active. To add a new
@@ -397,7 +396,7 @@ messages carry a typed prefix from `SurrealErrorKind`:
 ```
 ConnectionError(-1): tcp connect failed to localhost:8000
 ProtocolError(-1): http response has no header terminator
-UnsupportedFeatureError(-1): websocket transport is not available in v1; use the http engine
+UnsupportedFeatureError(-1): live queries require the websocket engine
 ```
 
 The kinds live in `surrealdb.errors.SurrealErrorKind` and the helper
@@ -407,7 +406,7 @@ case you want to raise SDK-shaped errors from your own code.
 ## Development
 
 ```bash
-pixi run check                    # build and produce build/surrealdb.mojopkg
+pixi run check                    # build and produce build/surrealdb.mojoc
 pixi run test-unit                # unit tests
 pixi run test-integration         # HTTP integration tests against a local SurrealDB
 pixi run test-integration-https   # HTTPS integration tests with a self-signed cert
@@ -440,9 +439,43 @@ tests/integration/  End-to-end tests against a live SurrealDB
 scripts/          Integration runner
 ```
 
+## Agent Memory client
+
+The package also ships `surrealdb.memory`, a typed Mojo client for the
+[SurrealDB Agent Memory](https://surrealdb.com/agent-memory) API : the same
+surface as the `@surrealdb/memory` npm package. It is a hand-written verb-tree
+facade over the REST API, built on the same socket and TLS transport as the
+database SDK, so it adds no third-party dependency. It covers the memory verbs
+(`remember`, `recall`, `forget`, `chat`), the introspection verbs
+(`consolidate`, `reflect`, `elaborate`, `query_context`, `audit`, `inspect`,
+`state`, `profile`, `whoami`, `health`), and the resource namespaces
+(`documents`, `sessions`, `entities`, `scopes`, `principals`, `keys`, `traces`,
+`lifecycle`), with `on_behalf_of` delegation on every call.
+
+```mojo
+from surrealdb.memory import AgentMemory
+from std.collections import Optional
+
+
+def main() raises:
+    var memory = AgentMemory("acme-prod", api_key=Optional(String("sk-...")))
+    _ = memory.remember("I work at Acme as CTO")
+    var hits = memory.recall("what do I do at Acme")
+    print(hits.tier, len(hits.hits))
+```
+
+See [`src/surrealdb/memory/README.md`](src/surrealdb/memory/README.md) for the
+full surface, scope semantics, streaming chat, management client, retries, and
+errors. It builds with the rest of the package:
+
+```bash
+pixi run check
+pixi run mojo -I src tests/unit/test_memory.mojo
+```
+
 ## Compatibility
 
 ```
 SurrealDB:  3.X
-Mojo:       >= 0.26.1.0, < 0.26.2.0
+Mojo:       >= 1.0.0, < 2
 ```
