@@ -440,6 +440,40 @@ tests/integration/  End-to-end tests against a live SurrealDB
 scripts/          Integration runner
 ```
 
+## Spectron client
+
+This repository also ships `spectron`, a typed Mojo client for the
+[Spectron](https://github.com/surrealdb/spectron) knowledge and memory API.
+It is a hand-written verb-tree facade over the REST surface, compatible with
+the TypeScript and Python reference clients, and built on the same socket and
+TLS transport as the SurrealDB SDK so it adds no third-party dependency. It
+covers the memory verbs (`remember`, `recall`, `forget`, `chat`), the
+introspection verbs (`consolidate`, `reflect`, `elaborate`, `query_context`,
+`audit`, `inspect`, `state`, `profile`, `whoami`, `health`), and the resource
+namespaces (`documents`, `sessions`, `entities`, `scopes`, `principals`,
+`keys`, `traces`, `lifecycle`), with `on_behalf_of` delegation on every call.
+
+```mojo
+from spectron import Spectron
+from std.collections import Optional
+
+
+def main():
+    var memory = Spectron("acme-prod", api_key=Optional(String("sk-...")))
+    _ = memory.remember("I work at Acme as CTO")
+    var hits = memory.recall("what do I do at Acme")
+    print(hits.tier, len(hits.hits))
+```
+
+See [`src/spectron/README.md`](src/spectron/README.md) for the full surface,
+scope semantics, streaming chat, management client, retries, and errors. Build
+and test it with:
+
+```bash
+pixi run check-spectron
+pixi run mojo run -I src tests/unit/test_spectron.mojo
+```
+
 ## Compatibility
 
 ```
