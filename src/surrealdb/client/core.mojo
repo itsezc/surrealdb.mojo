@@ -3,15 +3,21 @@ from std.collections import List, Optional
 from ..cbor import CborCodec
 from ..json import JsonCodec
 from ..errors import fail_connection, fail_unsupported_feature
-from ..query_builder import (
-    CreateBuilder,
+from ..query import (
+    BoundQuery,
     DeleteBuilder,
     InsertBuilder,
-    QueryBuilder,
+    LiveBuilder,
+    MutateBuilder,
+    Output,
+    QueryExecutor,
+    RelateBuilder,
+    RunBuilder,
     SelectBuilder,
-    UpdateBuilder,
-    UpsertBuilder,
+    auth_query,
+    kill_query,
 )
+from ..value import SurrealValue
 from ..rpc import FeatureFlag, RequestBuilder
 from ..types import ClientOptions, ConnectOptions, QueryResultChunk, RpcRequest, RpcResponse
 from ..transport import ActiveEngine, EngineCapabilities, EngineType, HttpTransport, WebSocketTransport
@@ -19,7 +25,7 @@ from ..transport.websocket import LiveNotificationRaw
 from .._bytes import byte_str, bytes_str, byte_at, matches_at, find_bytes
 
 
-struct AsyncSurrealClient(Copyable, Movable):
+struct AsyncSurrealClient(Copyable, Movable, Deinitable, QueryExecutor):
     var endpoint: Optional[String]
     var connected: Bool
 
@@ -131,44 +137,16 @@ struct AsyncSurrealClient(Copyable, Movable):
         var req = self.request_builder.query(query, bindings_json, session=session, txn=txn)
         return self._send(req)
 
-    def new_query(self, table: String) -> QueryBuilder:
-        return QueryBuilder(table)
-
-    def select_builder(self, target: String) -> SelectBuilder:
-        return SelectBuilder(target)
-
-    def create_builder(self, target: String) -> CreateBuilder:
-        return CreateBuilder(target)
-
-    def update_builder(self, target: String) -> UpdateBuilder:
-        return UpdateBuilder(target)
-
-    def upsert_builder(self, target: String) -> UpsertBuilder:
-        return UpsertBuilder(target)
-
-    def delete_builder(self, target: String) -> DeleteBuilder:
-        return DeleteBuilder(target)
-
-    def insert_builder(self, table: String) -> InsertBuilder:
-        return InsertBuilder(table)
-
-    def query_builder(
+    def run_bound(
         mut self,
-        builder: QueryBuilder,
-        bindings_json: String = "{}",
+        bound: BoundQuery,
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) raises -> RpcResponse:
-        return self.query(builder.build(), bindings_json, session=session, txn=txn)
-
-    def query_select(
-        mut self,
-        builder: SelectBuilder,
-        bindings_json: String = "{}",
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query(builder.build(), bindings_json, session=session, txn=txn)
+        """`QueryExecutor`. Bindings travel as a real object, so the server
+        does the substitution."""
+        var request = self.request_builder.query_bound(bound, session=session, txn=txn)
+        return self._send(request)
 
     def query_chunk(
         mut self,
@@ -180,84 +158,66 @@ struct AsyncSurrealClient(Copyable, Movable):
         var res = self.query(query, bindings_json, session=session, txn=txn)
         return QueryResultChunk(0, "OK", res.result_raw.copy())
 
-    def select(
-        mut self,
-        thing: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query("SELECT * FROM " + thing + ";", session=session, txn=txn)
+    # --- Data operations -------------------------------------------------
+    #
+    # Each returns a builder; `.run()` sends it, `.compile()` shows the exact
+    # SurrealQL. Values are bound, never concatenated: v1 built these by
+    # splicing `thing` straight into the statement, so `select("user; DELETE
+    # user")` executed both.
 
-    def create(
-        mut self,
-        thing: String,
-        content_json: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query("CREATE " + thing + " CONTENT " + content_json + ";", session=session, txn=txn)
+    def select(mut self, var target: SurrealValue) -> SelectBuilder[Self]:
+        return SelectBuilder[Self](self.copy(), target^)
 
-    def update(
-        mut self,
-        thing: String,
-        content_json: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query("UPDATE " + thing + " CONTENT " + content_json + ";", session=session, txn=txn)
+    def select_table(mut self, table: String) -> SelectBuilder[Self]:
+        return self.select(SurrealValue.table(table))
 
-    def upsert(
-        mut self,
-        thing: String,
-        content_json: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query("UPSERT " + thing + " CONTENT " + content_json + ";", session=session, txn=txn)
+    def create(mut self, var target: SurrealValue) -> MutateBuilder[Self]:
+        return MutateBuilder[Self](self.copy(), "CREATE", target^)
 
-    def merge(
-        mut self,
-        thing: String,
-        data_json: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query("UPDATE " + thing + " MERGE " + data_json + ";", session=session, txn=txn)
+    def create_table(mut self, table: String) -> MutateBuilder[Self]:
+        return self.create(SurrealValue.table(table))
 
-    def patch(
-        mut self,
-        thing: String,
-        patch_json: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query("UPDATE " + thing + " PATCH " + patch_json + ";", session=session, txn=txn)
+    def update(mut self, var target: SurrealValue) -> MutateBuilder[Self]:
+        return MutateBuilder[Self](self.copy(), "UPDATE", target^)
 
-    def delete(
-        mut self,
-        thing: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query("DELETE " + thing + ";", session=session, txn=txn)
+    def upsert(mut self, var target: SurrealValue) -> MutateBuilder[Self]:
+        return MutateBuilder[Self](self.copy(), "UPSERT", target^)
+
+    def delete(mut self, var target: SurrealValue) -> DeleteBuilder[Self]:
+        return DeleteBuilder[Self](self.copy(), target^)
 
     def insert(
-        mut self,
-        table: String,
-        data_json: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
-    ) raises -> RpcResponse:
-        return self.query("INSERT INTO " + table + " " + data_json + ";", session=session, txn=txn)
+        mut self, table: Optional[String], var data: SurrealValue
+    ) -> InsertBuilder[Self]:
+        return InsertBuilder[Self](self.copy(), table, data^)
 
-    def insert_relation(
+    def insert_into(mut self, table: String, var data: SurrealValue) -> InsertBuilder[Self]:
+        return self.insert(Optional(table), data^)
+
+    def relate(
         mut self,
-        table: String,
-        data_json: String,
-        session: Optional[String] = None,
-        txn: Optional[String] = None,
+        var from_value: SurrealValue,
+        var edge: SurrealValue,
+        var to_value: SurrealValue,
+    ) -> RelateBuilder[Self]:
+        """`RELATE` -- absent from v1 entirely."""
+        return RelateBuilder[Self](self.copy(), from_value^, edge^, to_value^)
+
+    def run(mut self, name: String, var args: List[SurrealValue]) -> RunBuilder[Self]:
+        return RunBuilder[Self](self.copy(), name, args^)
+
+    def live(mut self, var target: SurrealValue) -> LiveBuilder[Self]:
+        return LiveBuilder[Self](self.copy(), target^)
+
+    def live_table(mut self, table: String) -> LiveBuilder[Self]:
+        return self.live(SurrealValue.table(table))
+
+    def auth(
+        mut self, session: Optional[String] = None
     ) raises -> RpcResponse:
-        return self.query("INSERT RELATION INTO " + table + " " + data_json + ";", session=session, txn=txn)
+        """The authenticated record. v1 called this `info`; surrealdb.js v2
+        renamed it to `auth`, and both compile to `SELECT * FROM ONLY $auth`."""
+        return self.run_bound(auth_query(), session, None)
 
     # --- Session variables ---
 
@@ -530,11 +490,17 @@ struct AsyncSessionHandle(Copyable, Movable):
     def query(mut self, query: String, bindings_json: String = "{}") raises -> RpcResponse:
         return self.client.query(query, bindings_json, session=self.session_id)
 
-    def create(mut self, thing: String, content_json: String) raises -> RpcResponse:
-        return self.client.create(thing, content_json, session=self.session_id)
+    def create(mut self, var target: SurrealValue) -> MutateBuilder[AsyncSurrealClient]:
+        var b = self.client.create(target^)
+        if self.session_id:
+            return b^.in_session(self.session_id.value())
+        return b^
 
-    def select(mut self, thing: String) raises -> RpcResponse:
-        return self.client.select(thing, session=self.session_id)
+    def select(mut self, var target: SurrealValue) -> SelectBuilder[AsyncSurrealClient]:
+        var b = self.client.select(target^)
+        if self.session_id:
+            return b^.in_session(self.session_id.value())
+        return b^
 
     def set(mut self, name: String, var value_cbor: List[UInt8]) raises:
         self.client.set(name, value_cbor^, session=self.session_id)
@@ -621,30 +587,76 @@ struct SurrealClient(Copyable, Movable):
     def query(mut self, query: String, bindings_json: String = "{}") raises -> RpcResponse:
         return self.inner.query(query, bindings_json)
 
-    def new_query(self, table: String) -> QueryBuilder:
-        return self.inner.new_query(table)
+    # The blocking client exposes the same builders as the async one; v1's
+    # SurrealClient was a partial delegate that silently omitted ~20 methods.
 
-    def query_builder(
+    def run_bound(
         mut self,
-        builder: QueryBuilder,
-        bindings_json: String = "{}",
+        bound: BoundQuery,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
     ) raises -> RpcResponse:
-        return self.inner.query_builder(builder, bindings_json)
+        return self.inner.run_bound(bound, session, txn)
 
-    def select_builder(self, target: String) -> SelectBuilder:
-        return self.inner.select_builder(target)
+    def select(mut self, var target: SurrealValue) -> SelectBuilder[AsyncSurrealClient]:
+        return self.inner.select(target^)
 
-    def create_builder(self, target: String) -> CreateBuilder:
-        return self.inner.create_builder(target)
+    def select_table(mut self, table: String) -> SelectBuilder[AsyncSurrealClient]:
+        return self.inner.select_table(table)
 
-    def update_builder(self, target: String) -> UpdateBuilder:
-        return self.inner.update_builder(target)
+    def create(mut self, var target: SurrealValue) -> MutateBuilder[AsyncSurrealClient]:
+        return self.inner.create(target^)
 
-    def delete_builder(self, target: String) -> DeleteBuilder:
-        return self.inner.delete_builder(target)
+    def create_table(mut self, table: String) -> MutateBuilder[AsyncSurrealClient]:
+        return self.inner.create_table(table)
 
-    def insert_builder(self, table: String) -> InsertBuilder:
-        return self.inner.insert_builder(table)
+    def update(mut self, var target: SurrealValue) -> MutateBuilder[AsyncSurrealClient]:
+        return self.inner.update(target^)
+
+    def upsert(mut self, var target: SurrealValue) -> MutateBuilder[AsyncSurrealClient]:
+        return self.inner.upsert(target^)
+
+    def delete(mut self, var target: SurrealValue) -> DeleteBuilder[AsyncSurrealClient]:
+        return self.inner.delete(target^)
+
+    def insert(
+        mut self, table: Optional[String], var data: SurrealValue
+    ) -> InsertBuilder[AsyncSurrealClient]:
+        return self.inner.insert(table, data^)
+
+    def insert_into(
+        mut self, table: String, var data: SurrealValue
+    ) -> InsertBuilder[AsyncSurrealClient]:
+        return self.inner.insert_into(table, data^)
+
+    def relate(
+        mut self,
+        var from_value: SurrealValue,
+        var edge: SurrealValue,
+        var to_value: SurrealValue,
+    ) -> RelateBuilder[AsyncSurrealClient]:
+        return self.inner.relate(from_value^, edge^, to_value^)
+
+    def run(mut self, name: String, var args: List[SurrealValue]) -> RunBuilder[AsyncSurrealClient]:
+        return self.inner.run(name, args^)
+
+    def live(mut self, var target: SurrealValue) -> LiveBuilder[AsyncSurrealClient]:
+        return self.inner.live(target^)
+
+    def live_table(mut self, table: String) -> LiveBuilder[AsyncSurrealClient]:
+        return self.inner.live_table(table)
+
+    def auth(mut self) raises -> RpcResponse:
+        return self.inner.auth()
+
+    def health(mut self) raises:
+        self.inner.health()
+
+    def version(mut self) raises -> RpcResponse:
+        return self.inner.version()
+
+    def is_connected(self) -> Bool:
+        return self.inner.is_connected()
 
     def set_string(mut self, name: String, value: String) raises:
         self.inner.set_string(name, value)
