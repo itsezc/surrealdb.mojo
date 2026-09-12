@@ -1,7 +1,7 @@
 # surrealdb.memory
 
 A typed Mojo client for the [SurrealDB Agent Memory](https://surrealdb.com/agent-memory)
-API -- the same surface as the `@surrealdb/memory` npm package. The wire shapes
+API, the same surface as the `@surrealdb/memory` npm package. The wire shapes
 track the OpenAPI specs (`doc/spec/enduser.swagger.json` and
 `management.swagger.json`), which are the authoritative contract where the
 reference clients disagree.

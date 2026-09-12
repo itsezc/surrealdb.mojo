@@ -3,8 +3,8 @@
 # The RPC, HTTP, WebSocket and SSE parsers all scan payloads that are *not*
 # guaranteed to be valid UTF-8: CBOR frames are binary, and even a JSON body
 # can be sliced mid-codepoint while walking it byte by byte. Mojo 1.0 makes
-# that a hard error -- `byte_str(s, a, b)` builds a `StringSpan` and asserts that
-# both ends land on a codepoint boundary.
+# that a hard error: `s[byte=a:b]` builds a `StringSpan` and asserts that both
+# ends land on a codepoint boundary.
 #
 # So payload scanning goes through these helpers instead: they copy raw bytes
 # and only materialise a `String` at the end, via the unchecked constructor.
@@ -46,8 +46,7 @@ def byte_at(s: String, i: Int) -> Int:
 
 
 def matches_at(s: String, i: Int, literal: StaticString) -> Bool:
-    """Whether the bytes of `s` at `i` equal `literal`. Replaces the
-    `byte_str(s, i, i + n) == "..."` comparisons the parsers used to do."""
+    """Whether the bytes of `s` at `i` equal `literal`."""
     var n = literal.byte_length()
     if i < 0 or i + n > s.byte_length():
         return False

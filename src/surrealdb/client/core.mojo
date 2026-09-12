@@ -161,9 +161,8 @@ struct AsyncSurrealClient(Copyable, Movable, Deinitable, QueryExecutor):
     # --- Data operations -------------------------------------------------
     #
     # Each returns a builder; `.run()` sends it, `.compile()` shows the exact
-    # SurrealQL. Values are bound, never concatenated: v1 built these by
-    # splicing `thing` straight into the statement, so `select("user; DELETE
-    # user")` executed both.
+    # SurrealQL. Values are bound, never concatenated, so a target such as
+    # `user; DELETE user` stays a table name.
 
     def select(mut self, var target: SurrealValue) -> SelectBuilder[Self]:
         return SelectBuilder[Self](self.copy(), target^)
@@ -200,7 +199,7 @@ struct AsyncSurrealClient(Copyable, Movable, Deinitable, QueryExecutor):
         var edge: SurrealValue,
         var to_value: SurrealValue,
     ) -> RelateBuilder[Self]:
-        """`RELATE` -- absent from v1 entirely."""
+        """`RELATE`."""
         return RelateBuilder[Self](self.copy(), from_value^, edge^, to_value^)
 
     def run(mut self, name: String, var args: List[SurrealValue]) -> RunBuilder[Self]:
@@ -215,8 +214,7 @@ struct AsyncSurrealClient(Copyable, Movable, Deinitable, QueryExecutor):
     def auth(
         mut self, session: Optional[String] = None
     ) raises -> RpcResponse:
-        """The authenticated record. v1 called this `info`; surrealdb.js v2
-        renamed it to `auth`, and both compile to `SELECT * FROM ONLY $auth`."""
+        """The authenticated record. Compiles to `SELECT * FROM ONLY $auth`."""
         return self.run_bound(auth_query(), session, None)
 
     # --- Session variables ---
@@ -587,8 +585,7 @@ struct SurrealClient(Copyable, Movable):
     def query(mut self, query: String, bindings_json: String = "{}") raises -> RpcResponse:
         return self.inner.query(query, bindings_json)
 
-    # The blocking client exposes the same builders as the async one; v1's
-    # SurrealClient was a partial delegate that silently omitted ~20 methods.
+    # The blocking client exposes the same builders as the async one.
 
     def run_bound(
         mut self,

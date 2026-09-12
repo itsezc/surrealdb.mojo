@@ -77,8 +77,7 @@ def _add_labels(mut b: JsonBuilder, labels: List[String]):
 
 
 def _add_scope(mut b: JsonBuilder, scope: List[List[String]]):
-    """Writes anchor with `scopes`, a DNF selector. The old flat `scope` key
-    matched an earlier revision of the API."""
+    """Writes anchor with `scopes`, a DNF selector."""
     var norm = normalise_scope(scope)
     if len(norm) > 0:
         b.field_raw("scopes", scope_sets_json(norm))

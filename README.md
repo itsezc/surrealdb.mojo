@@ -442,7 +442,7 @@ scripts/          Integration runner
 ## Agent Memory client
 
 The package also ships `surrealdb.memory`, a typed Mojo client for the
-[SurrealDB Agent Memory](https://surrealdb.com/agent-memory) API — the same
+[SurrealDB Agent Memory](https://surrealdb.com/agent-memory) API : the same
 surface as the `@surrealdb/memory` npm package. It is a hand-written verb-tree
 facade over the REST API, built on the same socket and TLS transport as the
 database SDK, so it adds no third-party dependency. It covers the memory verbs

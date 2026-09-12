@@ -96,9 +96,8 @@ def _f64_from_bits(bits: Int) -> Float64:
 
 
 def _f32_from_bits(bits: Int) -> Float64:
-    """float32 decode. The v1 decoder fed the raw bit pattern to
-    `Float64(bits)`, which produced the integer value of the bits rather than
-    the float they encode."""
+    """Reinterpret the 4-byte pattern as a float. Converting it arithmetically
+    would yield the integer value of the bits instead."""
     return Float64(bitcast[DType.float32](UInt32(bits)))
 
 
@@ -263,8 +262,7 @@ def encode_value(value: SurrealValue, mut out: List[UInt8]):
     elif k == ValueKind.DATETIME:
         _write_secs_nanos(CborTags.CUSTOM_DATETIME, value.seconds, value.nanos, out)
     elif k == ValueKind.DURATION:
-        # tag 14 (compact) carries the [seconds, nanos] array. v1 wrote this
-        # array under tag 13, which is the *string* form -- wire-incompatible.
+        # Tag 14 carries the [seconds, nanos] array; tag 13 is the string form.
         _write_secs_nanos(CborTags.DURATION_COMPACT, value.seconds, value.nanos, out)
     elif k == ValueKind.UUID:
         var raw = uuid_text_to_bytes(value.text)
@@ -466,7 +464,6 @@ def decode_value_at(payload: List[UInt8], at: Int) raises -> Decoded:
             return Decoded(SurrealValue.null(), head.payload_at)
         if info == 23:
             return Decoded(SurrealValue.none(), head.payload_at)
-        # v1 never decoded floats at all; they rendered as "<float64>".
         if info == 25:
             return Decoded(
                 SurrealValue.floating(_f16_from_bits(head.value)), head.payload_at

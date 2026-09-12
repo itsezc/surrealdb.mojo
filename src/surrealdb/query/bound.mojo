@@ -1,16 +1,12 @@
 # `BoundQuery`: SurrealQL text plus the parameters it refers to.
 #
-# surrealdb.js v2 compiles every data operation -- select, create, update,
-# upsert, delete, insert, relate, run, live -- to SurrealQL on the client and
-# sends it over the plain `query` RPC. This SDK does the same, but the v1 code
-# concatenated caller strings straight into the statement, which made every
-# helper an injection site:
+# surrealdb.js v2 compiles every data operation (select, create, update,
+# upsert, delete, insert, relate, run, live) to SurrealQL on the client and
+# sends it over the plain `query` RPC. This SDK does the same.
 #
-#     "SELECT * FROM " + thing          # thing = "user; DELETE user"
-#
-# Here a value never reaches the statement text. `bind()` allocates a
-# placeholder, stashes the value, and returns the `$name` to interpolate, so
-# the server does the substitution.
+# A value never reaches the statement text: `bind()` allocates a placeholder,
+# stashes the value, and returns the `$name` to interpolate, so the server
+# does the substitution.
 
 from std.collections import List, Optional
 
@@ -56,7 +52,7 @@ struct BoundQuery(Copyable, Movable, Deinitable):
         self.query += text
 
     def merge_bindings(mut self, other: SurrealValue) raises:
-        """Fold another binding set in. Duplicate names raise -- silently
+        """Fold another binding set in. Duplicate names raise, since silently
         preferring one side would change which value the server sees."""
         for i in range(len(other.keys)):
             var key = other.keys[i]

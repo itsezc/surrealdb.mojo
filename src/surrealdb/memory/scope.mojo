@@ -9,10 +9,7 @@
 # Writes anchor with `scopes`; reads narrow with `lens`, which can only ever
 # reduce what is visible.
 #
-# This replaces the flat `List[String]` the client previously sent under a
-# `scope` key. That matched an older revision of the API; the current spec
-# (enduser.swagger.json `ScopeSets`) and `@surrealdb/memory` both use the
-# nested form under `scopes`.
+# The wire field is `scopes`, typed `ScopeSets` in enduser.swagger.json.
 
 from std.collections import List
 

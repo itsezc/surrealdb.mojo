@@ -398,7 +398,7 @@ struct InsertBuilder[E: QueryExecutor](Copyable, Movable, Deinitable):
         self.txn = None
 
     def relation(var self) -> Self:
-        """`INSERT RELATION`, the v2 spelling of v1's `insert_relation`."""
+        """`INSERT RELATION`."""
         self.is_relation = True
         return self^
 
@@ -689,5 +689,5 @@ def kill_query(query_id: String) -> BoundQuery:
 
 
 def auth_query() -> BoundQuery:
-    """`auth()` replaces v1's `info()`; both compile to the same statement."""
+    """The authenticated record, as `auth()` in surrealdb.js v2."""
     return BoundQuery("SELECT * FROM ONLY $auth")

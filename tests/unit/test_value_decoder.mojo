@@ -73,7 +73,7 @@ def test_decode_array() raises:
 
 def test_decode_tagged() raises:
     var decoder = CborValueDecoder()
-    # Build tag(37, text("test")) — tag 37 needs 0xD8 0x25
+    # Build tag(37, text("test")) : tag 37 needs 0xD8 0x25
     var payload = List[UInt8]()
     payload.append(UInt8(0xD8))
     payload.append(UInt8(37))

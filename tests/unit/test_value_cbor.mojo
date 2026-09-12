@@ -55,7 +55,7 @@ def test_null_and_none_survive_separately() raises:
 
 
 def test_floats_decode_to_values_not_placeholders() raises:
-    """v1 rendered every float as the literal text `<float64>`."""
+    """Floats decode to numeric values, not placeholder text."""
     for f in [0.0, 1.5, -2.25, 3.141592653589793, 1e300, -1e-300]:
         var back = _round_trip(SurrealValue.floating(f))
         assert_equal(back.kind, ValueKind.FLOAT)
@@ -63,8 +63,8 @@ def test_floats_decode_to_values_not_placeholders() raises:
 
 
 def test_float32_decodes_via_bitcast() raises:
-    """v1 built an Int from the 4 bytes and called Float64(bits), yielding the
-    integer value of the bit pattern instead of the float it encodes."""
+    """A float32 must be reinterpreted from its bit pattern, not converted
+    arithmetically from the integer those bytes spell."""
     # CBOR float32 1.5 == 0x3FC00000
     var payload = List[UInt8]()
     payload.append(0xFA)
@@ -90,8 +90,8 @@ def test_float16_decodes() raises:
 
 
 def test_duration_uses_the_compact_tag() raises:
-    """v1 wrote the [seconds, nanos] array under tag 13, which is the *string*
-    form. The array form is tag 14."""
+    """The [seconds, nanos] array belongs under tag 14; tag 13 is the string
+    form."""
     var encoded = encode_value_bytes(SurrealValue.duration(90, 500))
     assert_equal(Int(encoded[0]), 0xC0 | CborTags.DURATION_COMPACT)
     _assert_round_trips(SurrealValue.duration(90, 500))

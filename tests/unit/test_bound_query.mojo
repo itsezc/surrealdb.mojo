@@ -20,7 +20,7 @@ def test_bind_allocates_sequential_placeholders() raises:
 
 
 def test_values_never_reach_the_statement_text() raises:
-    """The whole point: a hostile `thing` must not become SurrealQL."""
+    """A target containing SurrealQL must stay a bound value."""
     var hostile = "user; DELETE user"
     var q = BoundQuery("SELECT * FROM ")
     q.append(q.bind(SurrealValue.table(hostile)))
@@ -105,9 +105,8 @@ def test_bind_all_arity_mismatch_raises() raises:
 
 
 def test_bindings_encode_as_a_cbor_map_not_a_text_item() raises:
-    """v1 encoded the whole bindings JSON string as a single CBOR *text* item,
-    so SurrealDB answered "Expected vars to be object, got Some(String(...))"
-    and bindings silently did not work on the default transport."""
+    """Bindings must reach the server as an object. A single CBOR text item
+    is rejected with "Expected vars to be object, got Some(String(...))"."""
     var builder = RequestBuilder("cbor")
     var q = BoundQuery("RETURN $a;")
     _ = q.bind_named("a", SurrealValue.integer(42))

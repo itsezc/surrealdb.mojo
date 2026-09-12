@@ -128,10 +128,8 @@ struct RequestBuilder(Copyable, Movable):
     ) raises -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self._text(query))
-        # Bindings must be an *object* on the wire. v1 encoded the whole JSON
-        # string as a single CBOR text item, so the server rejected it with
-        # "Expected vars to be object, got Some(String(...))" -- i.e. bindings
-        # silently did not work on the default transport at all.
+        # Bindings must be an object on the wire, so the string form is parsed
+        # and re-encoded rather than shipped as a single text item.
         if bindings_json == "{}":
             params.append(self._empty_object())
         elif self._is_json():

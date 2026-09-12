@@ -10,9 +10,8 @@
 #    struct: `kind` selects which fields carry meaning. Unused fields stay at
 #    their zero value.
 #  * A self-referential field (`List[Self]`) makes `Deinitable` conformance a
-#    cycle, so the explicit `__deinit__` below is load-bearing -- without it
-#    the struct does not compile. See `_bytes.mojo` for the other Mojo 1.0
-#    sharp edge this module has to work around.
+#    cycle. The explicit `__deinit__` below breaks it; without it the struct
+#    does not compile.
 #
 # Composite payloads reuse `items` rather than adding a field per kind:
 #
@@ -431,9 +430,9 @@ struct SurrealValue(Copyable, Movable, Deinitable, Sized, Equatable, Writable):
     def as_string(self, default: String = "") -> String:
         """The text payload for the string-backed kinds; `default` otherwise.
 
-        Deliberately not a rendering of the whole value -- use `to_surql()`
-        for that, so a caller never mistakes a rendered tree for a string
-        field that was actually absent.
+        Deliberately not a rendering of the whole value; use `to_surql()` for
+        that, so a caller never mistakes a rendered tree for a string field
+        that was actually absent.
         """
         if (
             self.kind == ValueKind.STRING

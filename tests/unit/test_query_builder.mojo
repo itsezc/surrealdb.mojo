@@ -79,7 +79,7 @@ def test_select_full_clause_order() raises:
 
 
 def test_select_target_is_never_spliced_into_the_statement() raises:
-    """v1 compiled this to `SELECT * FROM user; DELETE user;`."""
+    """A target containing SurrealQL must stay a bound value."""
     var c = _client()
     var q = c.select_table("user; DELETE user").compile()
     assert_equal(q.query, "SELECT * FROM $bind__0")
@@ -168,7 +168,7 @@ def test_insert_into_table() raises:
 
 
 def test_insert_relation_and_ignore() raises:
-    """v1 had a separate `insert_relation`; v2 chains `.relation()`."""
+    """`INSERT RELATION` is reached by chaining `.relation()`."""
     var c = _client()
     var q = (
         c.insert_into("likes", SurrealValue.empty_array()).relation().ignore().compile()
@@ -186,7 +186,7 @@ def test_insert_without_table() raises:
 
 
 def test_relate_compiles_the_arrow_form() raises:
-    """RELATE was missing from v1 entirely."""
+    """`RELATE a->edge->b`, with all three operands bound."""
     var c = _client()
     var q = c.relate(
         SurrealValue.record_str("user", "alex"),
@@ -264,8 +264,8 @@ def test_live_diff() raises:
 
 
 def test_kill_writes_a_uuid_literal() raises:
-    """KILL does not accept parameters, so the id is a literal -- the same
-    exception surrealdb.js makes."""
+    """KILL does not accept parameters, so the id is written as a literal.
+    surrealdb.js makes the same exception."""
     var q = kill_query("8c6b0f5a-1e2d-4c3b-9a7e-0d1f2e3a4b5c")
     assert_equal(q.query, 'KILL u"8c6b0f5a-1e2d-4c3b-9a7e-0d1f2e3a4b5c"')
 

@@ -180,7 +180,7 @@ struct CborValueDecoder:
                 pos = item[1]
             return Tuple(DecodedValue.array(items^), pos)
 
-        # map — decode as array of key-value pairs stored in tagged items
+        # map : decode as array of key-value pairs stored in tagged items
         if major == 5:
             var items = List[DecodedValue]()
             var pos = cursor
@@ -207,7 +207,7 @@ struct CborValueDecoder:
             if ai == 22 or ai == 23:
                 return Tuple(DecodedValue.null(), cursor)
             if ai == 26:
-                # float32 — read 4 bytes
+                # float32 : read 4 bytes
                 if cursor + 4 > len(payload):
                     return Tuple(DecodedValue.null(), at)
                 var bits = (
@@ -218,7 +218,7 @@ struct CborValueDecoder:
                 )
                 return Tuple(DecodedValue.float(Float64(bits)), cursor + 4)
             if ai == 27:
-                # float64 — read 8 bytes
+                # float64 : read 8 bytes
                 if cursor + 8 > len(payload):
                     return Tuple(DecodedValue.null(), at)
                 var bits = 0

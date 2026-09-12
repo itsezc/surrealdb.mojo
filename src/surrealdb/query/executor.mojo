@@ -1,7 +1,7 @@
 # The seam between the query builders and the client.
 #
 # The builders need to send what they compile, and the client needs to hand
-# out builders -- which would be a module cycle. A trait breaks it: `query/`
+# out builders, which would be a module cycle. A trait breaks it: `query/`
 # knows only how to hand a `BoundQuery` to *something* that can run one, and
 # `client/` conforms to that.
 

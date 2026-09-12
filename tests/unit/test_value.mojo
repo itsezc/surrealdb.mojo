@@ -83,8 +83,7 @@ def test_nested_tree() raises:
 
 
 def test_record_id_carries_a_value_not_a_string() raises:
-    """The v1 model could only hold string ids; numeric/uuid/array ids are
-    just as valid in SurrealDB."""
+    """Record ids may be numeric, uuid, array or object, not only strings."""
     var numeric = SurrealValue.record("user", SurrealValue.integer(42))
     assert_equal(numeric.record_table(), "user")
     assert_equal(numeric.record_id().as_int(), 42)
