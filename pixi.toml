@@ -14,7 +14,7 @@ preview = ["pixi-build"]
 
 [tasks]
 check = "mkdir -p build && mojo precompile src/surrealdb -o build/surrealdb.mojoc"
-test-unit = "mojo -I src tests/unit/test_cbor.mojo && mojo -I src tests/unit/test_json.mojo && mojo -I src tests/unit/test_rpc.mojo && mojo -I src tests/unit/test_errors.mojo && mojo -I src tests/unit/test_engine.mojo && mojo -I src tests/unit/test_query_builder.mojo && mojo -I src tests/unit/test_value_encoder.mojo && mojo -I src tests/unit/test_value_decoder.mojo && mojo -I src tests/unit/test_events.mojo && mojo -I src tests/unit/test_ws_frame.mojo && mojo -I src tests/unit/test_memory.mojo"
+test-unit = "mojo -I src tests/unit/test_cbor.mojo && mojo -I src tests/unit/test_json.mojo && mojo -I src tests/unit/test_rpc.mojo && mojo -I src tests/unit/test_errors.mojo && mojo -I src tests/unit/test_engine.mojo && mojo -I src tests/unit/test_query_builder.mojo && mojo -I src tests/unit/test_value_encoder.mojo && mojo -I src tests/unit/test_value_decoder.mojo && mojo -I src tests/unit/test_value.mojo && mojo -I src tests/unit/test_value_cbor.mojo && mojo -I src tests/unit/test_events.mojo && mojo -I src tests/unit/test_ws_frame.mojo && mojo -I src tests/unit/test_memory.mojo"
 test-integration = "./scripts/run_integration.sh"
 test-integration-https = "./scripts/run_integration_https.sh"
 bench = "mojo -I src tests/benchmarks/bench_cbor.mojo"
