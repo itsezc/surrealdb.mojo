@@ -2,7 +2,11 @@ from std.collections import List, Optional
 
 from ..types import RpcRequest
 from ..cbor.codec import CborCodec
+from ..cbor.value_codec import encode_value_bytes
 from ..json.codec import JsonCodec
+from ..json.value_json import encode_value_json_bytes, parse_json_value
+from ..query.bound import BoundQuery
+from ..value.value import SurrealValue
 from .methods import RpcMethod
 
 
@@ -97,23 +101,43 @@ struct RequestBuilder(Copyable, Movable):
         params.append(self._text(database))
         return self.make(RpcMethod.USE, params=params^, session=session)
 
+    def _value(self, value: SurrealValue) -> List[UInt8]:
+        if self._is_json():
+            return encode_value_json_bytes(value)
+        return encode_value_bytes(value)
+
+    def query_bound(
+        mut self,
+        bound: BoundQuery,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcRequest:
+        """The parameterised form. Bindings go out as a real object, so the
+        server substitutes them."""
+        var params = List[List[UInt8]]()
+        params.append(self._text(bound.query))
+        params.append(self._value(bound.bindings))
+        return self.make(RpcMethod.QUERY, params=params^, session=session, txn=txn)
+
     def query(
         mut self,
         query: String,
         bindings_json: String = "{}",
         session: Optional[String] = None,
         txn: Optional[String] = None,
-    ) -> RpcRequest:
+    ) raises -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self._text(query))
-        # Bindings is an object on the wire. Default "{}" -> native empty
-        # object; otherwise pass through (JSON only for now).
+        # Bindings must be an *object* on the wire. v1 encoded the whole JSON
+        # string as a single CBOR text item, so the server rejected it with
+        # "Expected vars to be object, got Some(String(...))" -- i.e. bindings
+        # silently did not work on the default transport at all.
         if bindings_json == "{}":
             params.append(self._empty_object())
         elif self._is_json():
             params.append(self.json.encode_raw(bindings_json))
         else:
-            params.append(self.cbor.encode_text(bindings_json))
+            params.append(encode_value_bytes(parse_json_value(bindings_json)))
         return self.make(RpcMethod.QUERY, params=params^, session=session, txn=txn)
 
     def begin(mut self, session: Optional[String] = None) -> RpcRequest:
