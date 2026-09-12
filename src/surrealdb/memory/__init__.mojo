@@ -58,7 +58,17 @@ from .json import (
     str_array_json,
 )
 from .retry import RetryPolicy, idempotency_key, sha256_hex
-from .scope import scope_paths, scope_path, scope_pairs
+from .scope import (
+    ScopeSets,
+    is_empty_scope,
+    normalise_scope,
+    scope_all,
+    scope_any,
+    scope_one,
+    scope_pairs,
+    scope_path,
+    scope_sets_json,
+)
 from .util import QueryString, quote_component, body_or_none
 
 comptime MEMORY_SDK_VERSION = "0.1.0"

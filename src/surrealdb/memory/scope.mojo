@@ -1,31 +1,73 @@
-# Scope normalisation for the AgentMemory wire format.
+# Scope selectors for the Agent Memory wire format.
 #
-# Scope is a list of slash-path strings, e.g. `["team/eng"]`. A `key/value`
-# path narrows the write region; fewer path segments make a memory visible to
-# more queries, more segments make it more specific. `scope_paths` normalises a
-# caller-supplied list the same way the Python reference SDK does as of
-# surrealdb.py PR #264: order-preserving de-duplication, dropping empties.
-# `scope_pair` / `scope_pairs` build `key/value` paths from key/value inputs.
+# A scope is a DNF selector: `ScopeSets` is an OR of conjunctive clauses, and
+# each clause is a list of slash-paths ALL of which a reader must cover.
+#
+#     [["team/a"], ["team/b", "clearance/secret"]]
+#       == team/a  OR  (team/b AND clearance/secret)
+#
+# Writes anchor with `scopes`; reads narrow with `lens`, which can only ever
+# reduce what is visible.
+#
+# This replaces the flat `List[String]` the client previously sent under a
+# `scope` key. That matched an older revision of the API; the current spec
+# (enduser.swagger.json `ScopeSets`) and `@surrealdb/memory` both use the
+# nested form under `scopes`.
 
 from std.collections import List
 
+from .json import json_escape
 
-def scope_paths(paths: List[String]) -> List[String]:
-    """Order-preserving de-duplication; drops empty strings. An empty result is
-    valid and represents the key's default write region."""
-    var out = List[String]()
-    for i in range(len(paths)):
-        var p = paths[i]
-        if p.byte_length() == 0:
-            continue
-        var seen = False
-        for j in range(len(out)):
-            if out[j] == p:
-                seen = True
-                break
-        if not seen:
-            out.append(p)
+
+comptime ScopeSets = List[List[String]]
+
+
+def normalise_scope(clauses: List[List[String]]) -> List[List[String]]:
+    """De-duplicate within each clause preserving first-seen order, drop empty
+    strings, and drop clauses that empty out. An empty result means "omit the
+    field", i.e. the key's default region."""
+    var out = List[List[String]]()
+    for i in range(len(clauses)):
+        var clause = List[String]()
+        for j in range(len(clauses[i])):
+            var p = clauses[i][j]
+            if p.byte_length() == 0:
+                continue
+            var seen = False
+            for k in range(len(clause)):
+                if clause[k] == p:
+                    seen = True
+                    break
+            if not seen:
+                clause.append(p)
+        if len(clause) > 0:
+            out.append(clause^)
     return out^
+
+
+def scope_any(paths: List[String]) -> List[List[String]]:
+    """Each path becomes its own clause: a reader covering *any* of them
+    matches. `["a", "b"]` -> `[["a"], ["b"]]`."""
+    var out = List[List[String]]()
+    for i in range(len(paths)):
+        var clause = List[String]()
+        clause.append(paths[i])
+        out.append(clause^)
+    return normalise_scope(out)
+
+
+def scope_all(paths: List[String]) -> List[List[String]]:
+    """One clause: a reader must cover *every* path. `["a", "b"]` ->
+    `[["a", "b"]]`."""
+    var out = List[List[String]]()
+    out.append(paths.copy())
+    return normalise_scope(out)
+
+
+def scope_one(path: String) -> List[List[String]]:
+    var one = List[String]()
+    one.append(path)
+    return scope_all(one)
 
 
 def scope_path(key: String, value: String) -> String:
@@ -34,9 +76,29 @@ def scope_path(key: String, value: String) -> String:
 
 
 def scope_pairs(pairs: List[Tuple[String, String]]) -> List[String]:
-    """Build `key/value` paths from `(key, value)` pairs, then normalise."""
+    """`(key, value)` pairs -> `key/value` paths."""
     var raw = List[String]()
     for i in range(len(pairs)):
         var pair = pairs[i]
         raw.append(pair[0] + "/" + pair[1])
-    return scope_paths(raw)
+    return raw^
+
+
+def scope_sets_json(clauses: List[List[String]]) -> String:
+    """Serialise a normalised selector as a JSON array of arrays."""
+    var norm = normalise_scope(clauses)
+    var out = String("[")
+    for i in range(len(norm)):
+        if i > 0:
+            out += ","
+        out += "["
+        for j in range(len(norm[i])):
+            if j > 0:
+                out += ","
+            out += json_escape(norm[i][j])
+        out += "]"
+    return out + "]"
+
+
+def is_empty_scope(clauses: List[List[String]]) -> Bool:
+    return len(normalise_scope(clauses)) == 0

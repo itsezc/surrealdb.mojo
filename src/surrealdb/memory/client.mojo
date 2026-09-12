@@ -55,7 +55,7 @@ from .namespaces import (
     Traces,
 )
 from .retry import RetryPolicy
-from .scope import scope_paths
+from .scope import normalise_scope, scope_sets_json
 from .streaming import ChatChunk, parse_sse
 from .util import QueryString, body_or_none, quote_component
 
@@ -76,10 +76,12 @@ def _add_labels(mut b: JsonBuilder, labels: List[String]):
         b.field_raw("labels", str_array_json(labels))
 
 
-def _add_scope(mut b: JsonBuilder, scope: List[String]):
-    var norm = scope_paths(scope)
+def _add_scope(mut b: JsonBuilder, scope: List[List[String]]):
+    """Writes anchor with `scopes`, a DNF selector. The old flat `scope` key
+    matched an earlier revision of the API."""
+    var norm = normalise_scope(scope)
     if len(norm) > 0:
-        b.field_raw("scope", str_array_json(norm))
+        b.field_raw("scopes", scope_sets_json(norm))
 
 
 struct AgentMemory(Copyable, Movable):
@@ -121,7 +123,7 @@ struct AgentMemory(Copyable, Movable):
         text: String,
         infer: String = "full",
         session_id: Optional[String] = None,
-        scope: List[String] = List[String](),
+        scope: List[List[String]] = List[List[String]](),
         role: Optional[String] = None,
         memory_category: Optional[String] = None,
         labels: List[String] = List[String](),
@@ -151,7 +153,7 @@ struct AgentMemory(Copyable, Movable):
         self,
         triples_json: String,
         session_id: Optional[String] = None,
-        scope: List[String] = List[String](),
+        scope: List[List[String]] = List[List[String]](),
         labels: List[String] = List[String](),
         on_behalf_of: Optional[String] = None,
     ) raises -> FactsResult:
@@ -181,7 +183,7 @@ struct AgentMemory(Copyable, Movable):
         self,
         messages: List[Message],
         session_id: Optional[String] = None,
-        scope: List[String] = List[String](),
+        scope: List[List[String]] = List[List[String]](),
         extract: Optional[String] = None,
         infer: Optional[String] = None,
         labels: List[String] = List[String](),
@@ -228,7 +230,7 @@ struct AgentMemory(Copyable, Movable):
         as_of: Optional[String] = None,
         at_instant: Optional[String] = None,
         labels: List[String] = List[String](),
-        lens: List[String] = List[String](),
+        lens: List[List[String]] = List[List[String]](),
         scope_view: Optional[String] = None,
         valid_from: Optional[String] = None,
         valid_until: Optional[String] = None,
@@ -252,7 +254,7 @@ struct AgentMemory(Copyable, Movable):
             b.field_str("atInstant", at_instant.value())
         _add_labels(b, labels)
         if len(lens) > 0:
-            b.field_raw("lens", str_array_json(lens))
+            b.field_raw("lens", scope_sets_json(lens))
         if scope_view:
             b.field_str("scopeView", scope_view.value())
         if valid_from:
@@ -298,7 +300,7 @@ struct AgentMemory(Copyable, Movable):
         message: String,
         stream: Bool,
         session_id: Optional[String],
-        scope: List[String],
+        scope: List[List[String]],
         model: Optional[String],
         bypass_cache: Bool,
         labels: List[String],
@@ -321,7 +323,7 @@ struct AgentMemory(Copyable, Movable):
         self,
         message: String,
         session_id: Optional[String] = None,
-        scope: List[String] = List[String](),
+        scope: List[List[String]] = List[List[String]](),
         model: Optional[String] = None,
         bypass_cache: Bool = False,
         labels: List[String] = List[String](),
@@ -342,7 +344,7 @@ struct AgentMemory(Copyable, Movable):
         self,
         message: String,
         session_id: Optional[String] = None,
-        scope: List[String] = List[String](),
+        scope: List[List[String]] = List[List[String]](),
         model: Optional[String] = None,
         bypass_cache: Bool = False,
         labels: List[String] = List[String](),
@@ -492,7 +494,7 @@ struct AgentMemory(Copyable, Movable):
         query: String,
         k: Optional[Int] = None,
         labels: List[String] = List[String](),
-        lens: List[String] = List[String](),
+        lens: List[List[String]] = List[List[String]](),
         scope_view: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
     ) raises -> ContextQueryResult:
@@ -502,7 +504,7 @@ struct AgentMemory(Copyable, Movable):
             b.field_int("k", k.value())
         _add_labels(b, labels)
         if len(lens) > 0:
-            b.field_raw("lens", str_array_json(lens))
+            b.field_raw("lens", scope_sets_json(lens))
         if scope_view:
             b.field_str("scopeView", scope_view.value())
         var resp = self.conn.request(

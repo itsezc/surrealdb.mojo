@@ -12,7 +12,17 @@ from surrealdb.memory.retry import (
 from surrealdb.memory.streaming import parse_sse, assemble_reply
 from surrealdb.memory.errors import kind_for_status, MemoryErrorKind
 from surrealdb.memory.util import quote_component, QueryString, body_or_none
-from surrealdb.memory.scope import scope_paths, scope_path, scope_pairs
+from surrealdb.memory.connection import Connection
+from surrealdb.memory.scope import (
+    is_empty_scope,
+    normalise_scope,
+    scope_all,
+    scope_any,
+    scope_one,
+    scope_pairs,
+    scope_path,
+    scope_sets_json,
+)
 from surrealdb.memory.models import (
     parse_query_result,
     parse_facts_result,
@@ -111,11 +121,11 @@ def test_json_builder_raw_and_array() raises:
     var b = JsonBuilder()
     b.field_str("query", "x")
     var scope = List[String]()
-    scope.append("org=acme/")
-    scope.append("user=tobie/")
+    scope.append("org/acme")
+    scope.append("user/tobie")
     b.field_str_array("scope", scope)
     assert_equal(
-        b.finish(), '{"query":"x","scope":["org=acme/","user=tobie/"]}'
+        b.finish(), '{"query":"x","scope":["org/acme","user/tobie"]}'
     )
 
 
@@ -347,36 +357,66 @@ def test_audit_result() raises:
 # --------------------------------------------------------------------------- #
 
 
-def test_scope_paths_empty() raises:
-    assert_equal(len(scope_paths(List[String]())), 0)
+def _clause(*paths: String) -> List[String]:
+    var out = List[String]()
+    for i in range(len(paths)):
+        out.append(paths[i])
+    return out^
 
 
-def test_scope_paths_string_passthrough() raises:
-    var xs = List[String]()
-    xs.append("team/eng")
-    var out = scope_paths(xs)
-    assert_equal(len(out), 1)
-    assert_equal(out[0], "team/eng")
+def _dnf(*clauses: List[String]) -> List[List[String]]:
+    var out = List[List[String]]()
+    for i in range(len(clauses)):
+        out.append(clauses[i].copy())
+    return out^
 
 
-def test_scope_paths_dedup_preserves_order() raises:
-    var xs = List[String]()
-    xs.append("org/acme")
-    xs.append("team/eng")
-    xs.append("org/acme")
-    var out = scope_paths(xs)
+def test_normalise_scope_empty() raises:
+    assert_equal(len(normalise_scope(List[List[String]]())), 0)
+    assert_true(is_empty_scope(List[List[String]]()))
+
+
+def test_scope_any_is_an_or_of_single_paths() raises:
+    """`["a/1", "b/2"]` means a reader covering either one matches."""
+    var out = scope_any(_clause("a/1", "b/2"))
     assert_equal(len(out), 2)
-    assert_equal(out[0], "org/acme")
-    assert_equal(out[1], "team/eng")
+    assert_equal(len(out[0]), 1)
+    assert_equal(out[0][0], "a/1")
+    assert_equal(out[1][0], "b/2")
 
 
-def test_scope_paths_drops_empties() raises:
-    var xs = List[String]()
-    xs.append("")
-    xs.append("team/eng")
-    var out = scope_paths(xs)
+def test_scope_all_is_one_and_clause() raises:
+    var out = scope_all(_clause("team/b", "clearance/secret"))
     assert_equal(len(out), 1)
-    assert_equal(out[0], "team/eng")
+    assert_equal(len(out[0]), 2)
+
+
+def test_scope_one() raises:
+    var out = scope_one("team/eng")
+    assert_equal(len(out), 1)
+    assert_equal(out[0][0], "team/eng")
+
+
+def test_normalise_dedups_within_a_clause_preserving_order() raises:
+    var out = normalise_scope(_dnf(_clause("org/acme", "team/eng", "org/acme")))
+    assert_equal(len(out), 1)
+    assert_equal(len(out[0]), 2)
+    assert_equal(out[0][0], "org/acme")
+    assert_equal(out[0][1], "team/eng")
+
+
+def test_normalise_drops_empties_and_empty_clauses() raises:
+    var out = normalise_scope(_dnf(_clause("", ""), _clause("a", ""), _clause("")))
+    assert_equal(len(out), 1)
+    assert_equal(len(out[0]), 1)
+    assert_equal(out[0][0], "a")
+
+
+def test_scope_sets_json_shape() raises:
+    """The wire form is an array of arrays, not a flat list."""
+    var out = scope_sets_json(_dnf(_clause("team/a"), _clause("team/b", "clearance/secret")))
+    assert_equal(out, '[["team/a"],["team/b","clearance/secret"]]')
+    assert_equal(scope_sets_json(List[List[String]]()), "[]")
 
 
 def test_scope_path_pair() raises:
@@ -385,26 +425,53 @@ def test_scope_path_pair() raises:
 
 def test_scope_pairs_to_slash_paths() raises:
     var pairs = List[Tuple[String, String]]()
-    pairs.append(("team", "eng"))
-    pairs.append(("org", "acme"))
-    pairs.append(("team", "eng"))  # duplicate collapses
+    pairs.append(Tuple(String("org"), String("acme")))
+    pairs.append(Tuple(String("team"), String("eng")))
     var out = scope_pairs(pairs)
     assert_equal(len(out), 2)
-    assert_equal(out[0], "team/eng")
-    assert_equal(out[1], "org/acme")
+    assert_equal(out[0], "org/acme")
+    assert_equal(out[1], "team/eng")
 
 
 def test_scope_serialises_in_remember_body() raises:
-    # End-to-end: the request builder emits the normalised slash-paths.
     var b = JsonBuilder()
     b.field_str("text", "x")
-    var scope = List[String]()
-    scope.append("team/eng")
-    scope.append("org/acme")
-    scope.append("team/eng")  # dedup
-    var norm = scope_paths(scope)
-    b.field_raw("scope", str_array_json(norm))
-    assert_equal(b.finish(), '{"text":"x","scope":["team/eng","org/acme"]}')
+    b.field_raw("scopes", scope_sets_json(_dnf(_clause("team/eng", "org/acme", "team/eng"))))
+    assert_equal(b.finish(), '{"text":"x","scopes":[["team/eng","org/acme"]]}')
+
+
+def _header(conn: Connection, name: String) -> String:
+    var headers = conn._headers(None, "application/json", None)
+    for h in headers:
+        if h.name == name:
+            return h.value
+    return ""
+
+
+def test_auth_uses_bearer_not_the_api_key_header() raises:
+    """securitySchemes.api_key is {type: http, scheme: bearer}. An earlier
+    revision of the API took a raw `API-KEY` header; the server no longer
+    reads it, so sending that spelling authenticates nothing."""
+    var conn = Connection("https://example.invalid", "sp-abc-secret")
+    assert_equal(_header(conn, "Authorization"), "Bearer sp-abc-secret")
+    assert_equal(_header(conn, "API-KEY"), "")
+
+
+def test_user_agent_identifies_the_mojo_client() raises:
+    var conn = Connection("https://example.invalid", "k")
+    assert_true(_header(conn, "User-Agent").startswith("surrealdb-memory-mojo/"))
+
+
+def test_delegation_header_keeps_its_wire_name() raises:
+    """`X-Spectron-On-Behalf-Of` is the header the server matches on; it is
+    not an SDK identifier and does not get renamed with the package."""
+    var conn = Connection("https://example.invalid", "k")
+    var headers = conn._headers(None, "application/json", Optional(String("principal:planner")))
+    var found = ""
+    for h in headers:
+        if h.name == "X-Spectron-On-Behalf-Of":
+            found = h.value
+    assert_equal(found, "principal:planner")
 
 
 def main() raises:

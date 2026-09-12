@@ -16,7 +16,7 @@ from std.collections import List, Optional
 from .connection import Connection
 from .json import JsonBuilder, JsonValue, parse_json, str_array_json
 from .models import UploadResult, parse_upload_result
-from .scope import scope_paths
+from .scope import normalise_scope, scope_sets_json
 from .util import QueryString, body_or_none, quote_component
 
 
@@ -304,14 +304,14 @@ struct Sessions(Copyable, Movable):
 
     def create(
         self,
-        scope: List[String] = List[String](),
+        scope: List[List[String]] = List[List[String]](),
         metadata_json: Optional[String] = None,
         on_behalf_of: Optional[String] = None,
     ) raises -> JsonValue:
         var b = JsonBuilder()
-        var norm = scope_paths(scope)
+        var norm = normalise_scope(scope)
         if len(norm) > 0:
-            b.field_raw("scope", str_array_json(norm))
+            b.field_raw("scopes", scope_sets_json(norm))
         if metadata_json:
             b.field_raw("metadata", metadata_json.value())
         var resp = self.conn.request(

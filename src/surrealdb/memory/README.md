@@ -35,11 +35,11 @@ def main() raises:
     print(reply.reply)
 ```
 
-The API key is read from the `AGENT_MEMORY_API_KEY` environment variable when it is
-not passed to the constructor. Authentication follows the OpenAPI security
-scheme: an `API-KEY` request header (no `Bearer` prefix). The default base URL
-is `https://api.spectron.dev`; pass `base_url` to point at a local
-`spectron serve`.
+The API key is read from the `AGENT_MEMORY_API_KEY` environment variable when it
+is not passed to the constructor. Authentication follows the OpenAPI security
+scheme `{type: http, scheme: bearer}`, i.e. an `Authorization: Bearer <key>`
+header. Keys have the form `sp-{id}-{secret}` and are shown once, at mint or
+rotate time.
 
 ## End-user surface
 
@@ -120,26 +120,44 @@ _ = memory.lifecycle().fsck(check=Optional(String("duplicates")))
 
 ### Scope
 
-Scope is a list of slash-path strings, e.g. `["team/eng"]`. Fewer path
-segments make a write visible to more queries; more segments make it more
-specific. Pass a ready-made list of paths, or build `key/value` paths with the
-`scope_path` / `scope_pairs` helpers. The list is normalised before it goes on
-the wire: order-preserving de-duplication, with empty strings dropped (matching
-the Python reference SDK).
+Scope is a **DNF selector**: an OR of conjunctive clauses, where each clause is
+a list of slash-paths *all* of which a reader must cover.
+
+```
+[["team/a"], ["team/b", "clearance/secret"]]
+  ==  team/a  OR  (team/b AND clearance/secret)
+```
+
+Writes anchor with `scopes`; reads narrow with `lens`, which can only ever
+reduce what is visible (an out-of-region lens returns no rows rather than a
+403). Build selectors with the helpers rather than by hand:
 
 ```mojo
-from surrealdb.memory import scope_path, scope_pairs
+from surrealdb.memory import scope_all, scope_any, scope_one, scope_path
 
-var scope = List[String]()
-scope.append("org/acme")
-scope.append(scope_path("user", "tobie"))  # "user/tobie"
-_ = memory.remember("Prefers dark mode", scope=scope)
+# one path
+_ = memory.remember("Prefers dark mode", scope=scope_one("org/acme"))
 
-# Or build the whole list from key/value pairs:
-var pairs = List[Tuple[String, String]]()
-pairs.append(("org", "acme"))
-_ = memory.remember("...", scope=scope_pairs(pairs))
+# a reader covering either path matches
+var either = List[String]()
+either.append("team/eng")
+either.append(scope_path("user", "tobie"))   # "user/tobie"
+_ = memory.remember("...", scope=scope_any(either))
+
+# a reader must cover both
+var both = List[String]()
+both.append("team/b")
+both.append("clearance/secret")
+_ = memory.remember("...", scope=scope_all(both))
 ```
+
+Selectors are normalised before they go on the wire: de-duplication within each
+clause preserving first-seen order, empty strings dropped, and clauses that
+empty out removed. An empty selector omits the field, which means the key's
+default write region.
+
+> Earlier revisions of this client sent a flat `scope: ["team/eng"]`. The
+> current API takes the nested `scopes` form above.
 
 ### Streaming chat
 

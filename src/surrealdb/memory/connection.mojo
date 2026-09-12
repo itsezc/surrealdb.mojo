@@ -71,7 +71,7 @@ struct Connection(Copyable, Movable):
         self.retry = retry.copy()
 
     def _user_agent(self) -> String:
-        return String("surrealdb.mojo-spectron/") + SDK_VERSION
+        return String("surrealdb-memory-mojo/") + SDK_VERSION
 
     def _headers(
         self,
@@ -80,7 +80,9 @@ struct Connection(Copyable, Movable):
         on_behalf_of: Optional[String] = None,
     ) -> List[Header]:
         var headers = List[Header]()
-        headers.append(Header("API-KEY", self.token))
+        # The spec's securityScheme is {type: http, scheme: bearer}; an older
+        # revision used a raw API-KEY header, which the server no longer reads.
+        headers.append(Header("Authorization", "Bearer " + self.token))
         headers.append(Header("Accept", accept))
         headers.append(Header("User-Agent", self._user_agent()))
         if content_type:
