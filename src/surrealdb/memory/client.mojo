@@ -1,4 +1,4 @@
-# The end-user Spectron client: a verb-tree façade over the REST surface.
+# The end-user AgentMemory client: a verb-tree façade over the REST surface.
 #
 # Callers work in terms of `remember` / `recall` / `forget` / `chat`, the
 # introspection verbs (`state` / `profile` / `whoami` / `inspect` / ...), and
@@ -82,11 +82,11 @@ def _add_scope(mut b: JsonBuilder, scope: List[String]):
         b.field_raw("scope", str_array_json(norm))
 
 
-struct Spectron(Copyable, Movable):
-    """A Context-scoped Spectron client.
+struct AgentMemory(Copyable, Movable):
+    """A Context-scoped AgentMemory client.
 
     ```mojo
-    var memory = Spectron("acme-prod", api_key=Optional(String("sk-...")))
+    var memory = AgentMemory("acme-prod", api_key=Optional(String("sk-...")))
     _ = memory.remember("I work at Acme as CTO")
     var hits = memory.recall("what do I do at Acme")
     ```
@@ -105,7 +105,7 @@ struct Spectron(Copyable, Movable):
         retry: RetryPolicy = RetryPolicy(),
     ) raises:
         if context.byte_length() == 0:
-            raise Error("SpectronApiError(-1): `context` is required")
+            raise Error("MemoryApiError(-1): `context` is required")
         self.context = context
         self.conn = Connection(
             base_url, resolve_token(api_key), timeout_ms, tls_insecure, retry
@@ -352,7 +352,7 @@ struct Spectron(Copyable, Movable):
 
         The client is synchronous, so the whole stream is read to completion
         and returned as an ordered list of chunks. Use `assemble_reply` (from
-        `spectron.streaming`) to concatenate the deltas into the full reply."""
+        `surrealdb.memory.streaming`) to concatenate the deltas into the full reply."""
         var body = self._chat_body(
             message, True, session_id, scope, model, bypass_cache, labels
         )

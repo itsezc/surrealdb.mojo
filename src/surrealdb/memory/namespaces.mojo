@@ -1,4 +1,4 @@
-# Resource namespaces for the Spectron client.
+# Resource namespaces for the AgentMemory client.
 #
 # These mirror the Python SDK's blocking namespaces (`documents`, `sessions`,
 # `entities`, `scopes`, `principals`, `keys`, `traces`, `lifecycle`). Each is a
@@ -134,7 +134,7 @@ struct Documents(Copyable, Movable):
         the bytes and MIME type; an optional `metadata` part carries `title`
         and `source`."""
         var boundary = String(
-            "----surrealdbmojoSpectronBoundary7MA4YWxkTrZu0gW"
+            "----surrealdbmojoAgentMemoryBoundary7MA4YWxkTrZu0gW"
         )
         var body = List[UInt8]()
 

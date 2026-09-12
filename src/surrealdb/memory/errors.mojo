@@ -1,43 +1,43 @@
-# Typed error surface for the Spectron client.
+# Typed error surface for the AgentMemory client.
 #
 # The server speaks a unified error body (`ApiErrorResponse { message }`) and
 # carries a trace id on the `X-Trace-Id` response header. Non-2xx responses are
-# mapped to a `SpectronApiError` whose `kind` mirrors the TypeScript and Python
+# mapped to a `MemoryApiError` whose `kind` mirrors the TypeScript and Python
 # reference SDKs: auth (401), scope (403), not-found (404), validation
 # (400/422), rate-limit (429), and a server bucket for everything else.
 
 from std.collections import Optional
 
 
-struct SpectronErrorKind:
-    comptime API = "SpectronApiError"
-    comptime AUTH = "SpectronAuthError"
-    comptime SCOPE = "SpectronScopeError"
-    comptime NOT_FOUND = "SpectronNotFoundError"
-    comptime VALIDATION = "SpectronValidationError"
-    comptime RATE_LIMIT = "SpectronRateLimitError"
-    comptime SERVER = "SpectronServerError"
-    comptime TRANSPORT = "SpectronTransportError"
+struct MemoryErrorKind:
+    comptime API = "MemoryApiError"
+    comptime AUTH = "MemoryAuthError"
+    comptime SCOPE = "MemoryScopeError"
+    comptime NOT_FOUND = "MemoryNotFoundError"
+    comptime VALIDATION = "MemoryValidationError"
+    comptime RATE_LIMIT = "MemoryRateLimitError"
+    comptime SERVER = "MemoryServerError"
+    comptime TRANSPORT = "MemoryTransportError"
 
 
 def kind_for_status(status: Int) -> String:
     if status == 401:
-        return SpectronErrorKind.AUTH
+        return MemoryErrorKind.AUTH
     if status == 403:
-        return SpectronErrorKind.SCOPE
+        return MemoryErrorKind.SCOPE
     if status == 404:
-        return SpectronErrorKind.NOT_FOUND
+        return MemoryErrorKind.NOT_FOUND
     if status == 400 or status == 422:
-        return SpectronErrorKind.VALIDATION
+        return MemoryErrorKind.VALIDATION
     if status == 429:
-        return SpectronErrorKind.RATE_LIMIT
+        return MemoryErrorKind.RATE_LIMIT
     if status >= 500:
-        return SpectronErrorKind.SERVER
-    return SpectronErrorKind.API
+        return MemoryErrorKind.SERVER
+    return MemoryErrorKind.API
 
 
-struct SpectronApiError(Copyable, Movable):
-    """A non-2xx response from the Spectron API.
+struct MemoryApiError(Copyable, Movable):
+    """A non-2xx response from the AgentMemory API.
 
     `kind` is the stable error category; `status` is the HTTP status; `message`
     is the server's `message` field (or the status line when the body is not
@@ -80,10 +80,10 @@ def raise_for_status(
     trace_id: Optional[String] = None,
     body: String = "",
 ) raises:
-    var err = SpectronApiError(status, message, trace_id, body)
+    var err = MemoryApiError(status, message, trace_id, body)
     var rendered = err.to_string()
     raise Error(rendered)
 
 
 def fail_transport(message: String) raises:
-    raise Error(SpectronErrorKind.TRANSPORT + "(-1): " + message)
+    raise Error(MemoryErrorKind.TRANSPORT + "(-1): " + message)

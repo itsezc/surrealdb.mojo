@@ -1,7 +1,7 @@
-# Minimal HTTP/1.1 client for the Spectron REST surface.
+# Minimal HTTP/1.1 client for the AgentMemory REST surface.
 #
 # This sits directly on the socket and TLS primitives the SurrealDB transport
-# already ships (`TcpSocket`, `TlsConnection`), so the Spectron client adds no
+# already ships (`TcpSocket`, `TlsConnection`), so the AgentMemory client adds no
 # new third-party dependency. It generalises the SurrealDB RPC client in the
 # two ways the REST surface needs: arbitrary methods (GET/POST/PUT/PATCH/
 # DELETE) and an open-ended header set (`API-KEY`, `Idempotency-Key`, custom

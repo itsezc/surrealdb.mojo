@@ -1,4 +1,4 @@
-# Typed views over Spectron response bodies.
+# Typed views over AgentMemory response bodies.
 #
 # Each struct decodes the headline fields a caller reaches for first and keeps
 # the parsed `raw` tree around for everything else (the full response is large

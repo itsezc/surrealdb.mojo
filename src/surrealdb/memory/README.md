@@ -1,10 +1,10 @@
-# spectron
+# surrealdb.memory
 
-A typed Mojo client for the [Spectron](https://github.com/surrealdb/spectron)
-knowledge and memory API. The surface and wire shapes track the OpenAPI specs
-in the Spectron repository (`doc/spec/enduser.swagger.json` and
-`management.swagger.json`) and stay compatible with the TypeScript and Python
-reference SDKs.
+A typed Mojo client for the [SurrealDB Agent Memory](https://surrealdb.com/agent-memory)
+API -- the same surface as the `@surrealdb/memory` npm package. The wire shapes
+track the OpenAPI specs (`doc/spec/enduser.swagger.json` and
+`management.swagger.json`), which are the authoritative contract where the
+reference clients disagree.
 
 The client is a hand-written verb-tree facade: callers work in terms of
 `remember`, `recall`, `forget`, `chat`, and `documents().upload`, not raw
@@ -14,14 +14,14 @@ SurrealDB SDK ships, so it adds no third-party dependency.
 ## Quickstart
 
 ```mojo
-from spectron import Spectron
+from surrealdb.memory import AgentMemory
 from std.collections import Optional
 
 
-def main():
-    var memory = Spectron(
+def main() raises:
+    var memory = AgentMemory(
         "acme-prod",
-        api_key=Optional(String("sk-...")),  # or set SPECTRON_API_KEY
+        api_key=Optional(String("sk-...")),  # or set AGENT_MEMORY_API_KEY
     )
 
     _ = memory.remember("I work at Acme as CTO")
@@ -35,7 +35,7 @@ def main():
     print(reply.reply)
 ```
 
-The API key is read from the `SPECTRON_API_KEY` environment variable when it is
+The API key is read from the `AGENT_MEMORY_API_KEY` environment variable when it is
 not passed to the constructor. Authentication follows the OpenAPI security
 scheme: an `API-KEY` request header (no `Bearer` prefix). The default base URL
 is `https://api.spectron.dev`; pass `base_url` to point at a local
@@ -128,7 +128,7 @@ the wire: order-preserving de-duplication, with empty strings dropped (matching
 the Python reference SDK).
 
 ```mojo
-from spectron import scope_path, scope_pairs
+from surrealdb.memory import scope_path, scope_pairs
 
 var scope = List[String]()
 scope.append("org/acme")
@@ -148,7 +148,7 @@ response to completion and returns the frames as an ordered `List[ChatChunk]`.
 `assemble_reply` concatenates the deltas:
 
 ```mojo
-from spectron import assemble_reply
+from surrealdb.memory import assemble_reply
 
 var chunks = memory.chat_stream("summarise what you know about me")
 print(assemble_reply(chunks))
@@ -166,18 +166,18 @@ print(doc.id, doc.status)  # e.g. "doc:...", "queued"
 
 ## Management surface
 
-`SpectronManagement` is the control-plane client. It targets
+`MemoryManagement` is the control-plane client. It targets
 `/api/v1/contexts/...` and requires a management-tier key. Context and key
 bodies vary more than the end-user surface, so reads return a parsed
 `JsonValue` tree and config updates accept a raw JSON fragment.
 
 ```mojo
-from spectron import SpectronManagement
+from surrealdb.memory import AgentMemoryManagement
 from std.collections import Optional
 
 
-def main():
-    var admin = SpectronManagement(api_key=Optional(String("mgmt-...")))
+def main() raises:
+    var admin = MemoryManagement(api_key=Optional(String("mgmt-...")))
     _ = admin.create_context(
         "acme-prod",
         "acme",
@@ -209,10 +209,10 @@ retry that lands in the same bucket collapses onto the first attempt
 server-side. Tune the behaviour with a `RetryPolicy`:
 
 ```mojo
-from spectron import Spectron, RetryPolicy
+from surrealdb.memory import AgentMemory, RetryPolicy
 from std.collections import Optional
 
-var memory = Spectron(
+var memory = AgentMemory(
     "acme-prod",
     api_key=Optional(String("sk-...")),
     retry=RetryPolicy(max_attempts=5, base_ms=200, max_ms=4000, bucket_seconds=30),
@@ -222,13 +222,13 @@ var memory = Spectron(
 ## Errors
 
 A non-2xx response raises a Mojo `Error` whose message carries a typed prefix
-from `SpectronErrorKind`, the HTTP status, the server's `message`, and the
+from `MemoryErrorKind`, the HTTP status, the server's `message`, and the
 `X-Trace-Id` when present:
 
 ```
-SpectronScopeError(403): scope floor rejects this write [trace=abc123]
-SpectronNotFoundError(404): document not found
-SpectronValidationError(422): unknown enum value for `infer`
+MemoryScopeError(403): scope floor rejects this write [trace=abc123]
+MemoryNotFoundError(404): document not found
+MemoryValidationError(422): unknown enum value for `infer`
 ```
 
 The status-to-kind mapping is auth (401), scope (403), not-found (404),
@@ -253,18 +253,18 @@ Pass `tls_insecure=True` for self-signed development fixtures only.
 ## Development
 
 ```bash
-pixi run check-spectron                            # build build/spectron.mojopkg
-pixi run mojo run -I src tests/unit/test_spectron.mojo
+pixi run check                            # build build/surrealdb.mojoc
+pixi run mojo -I src tests/unit/test_memory.mojo
 pixi run fmt
 ```
 
 ## Layout
 
 ```
-src/spectron/
-  client.mojo       Spectron: verbs, introspection, namespace accessors
+src/surrealdb/memory/
+  client.mojo       AgentMemory: verbs, introspection, namespace accessors
   namespaces.mojo   documents/sessions/entities/scopes/principals/keys/traces/lifecycle
-  management.mojo   SpectronManagement: contexts and keys (control plane)
+  management.mojo   MemoryManagement: contexts and keys (control plane)
   connection.mojo   shared URL building, headers, retry loop, error mapping
   http.mojo         HTTP/1.1 over the reused socket and TLS layer
   streaming.mojo    Server-Sent Events parser for /chat
@@ -272,5 +272,5 @@ src/spectron/
   json.mojo         JSON value tree, parser, and request builder
   util.mojo         percent-encoding and query-string helpers
   retry.mojo        retry policy, backoff, SHA-256, idempotency key
-  errors.mojo       SpectronApiError and the status-to-kind mapping
+  errors.mojo       MemoryApiError and the status-to-kind mapping
 ```

@@ -10,7 +10,7 @@ from surrealdb.memory.retry import (
     RetryPolicy,
 )
 from surrealdb.memory.streaming import parse_sse, assemble_reply
-from surrealdb.memory.errors import kind_for_status, SpectronErrorKind
+from surrealdb.memory.errors import kind_for_status, MemoryErrorKind
 from surrealdb.memory.util import quote_component, QueryString, body_or_none
 from surrealdb.memory.scope import scope_paths, scope_path, scope_pairs
 from surrealdb.memory.models import (
@@ -242,14 +242,14 @@ def test_upload_result() raises:
 
 
 def test_error_kind_mapping() raises:
-    assert_equal(kind_for_status(401), SpectronErrorKind.AUTH)
-    assert_equal(kind_for_status(403), SpectronErrorKind.SCOPE)
-    assert_equal(kind_for_status(404), SpectronErrorKind.NOT_FOUND)
-    assert_equal(kind_for_status(422), SpectronErrorKind.VALIDATION)
-    assert_equal(kind_for_status(400), SpectronErrorKind.VALIDATION)
-    assert_equal(kind_for_status(429), SpectronErrorKind.RATE_LIMIT)
-    assert_equal(kind_for_status(503), SpectronErrorKind.SERVER)
-    assert_equal(kind_for_status(418), SpectronErrorKind.API)
+    assert_equal(kind_for_status(401), MemoryErrorKind.AUTH)
+    assert_equal(kind_for_status(403), MemoryErrorKind.SCOPE)
+    assert_equal(kind_for_status(404), MemoryErrorKind.NOT_FOUND)
+    assert_equal(kind_for_status(422), MemoryErrorKind.VALIDATION)
+    assert_equal(kind_for_status(400), MemoryErrorKind.VALIDATION)
+    assert_equal(kind_for_status(429), MemoryErrorKind.RATE_LIMIT)
+    assert_equal(kind_for_status(503), MemoryErrorKind.SERVER)
+    assert_equal(kind_for_status(418), MemoryErrorKind.API)
 
 
 # --------------------------------------------------------------------------- #

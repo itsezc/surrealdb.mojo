@@ -1,10 +1,10 @@
-# The management (control-plane) Spectron client.
+# The management (control-plane) AgentMemory client.
 #
 # Talks to the `/api/v1/contexts/…` surface and requires a management-tier API
 # key. Context and key bodies vary more than the end-user surface and are not
 # worth hand-modelling field-by-field, so reads return a parsed `JsonValue`
 # tree and writes accept a raw JSON config fragment. Every call raises a typed
-# `SpectronApiError` on a non-2xx response.
+# `MemoryApiError` on a non-2xx response.
 
 from std.collections import List, Optional
 
@@ -33,11 +33,11 @@ def _parse_or_null(body: String) -> JsonValue:
     return parse_json(body)
 
 
-struct SpectronManagement(Copyable, Movable):
+struct MemoryManagement(Copyable, Movable):
     """Control-plane client for contexts and API keys.
 
     ```mojo
-    var admin = SpectronManagement(api_key=Optional(String("mgmt-...")))
+    var admin = MemoryManagement(api_key=Optional(String("mgmt-...")))
     _ = admin.create_context("acme-prod", "acme", "prod")
     var contexts = admin.list_contexts()
     ```

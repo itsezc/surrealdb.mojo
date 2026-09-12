@@ -1,4 +1,4 @@
-# Scope normalisation for the Spectron wire format.
+# Scope normalisation for the AgentMemory wire format.
 #
 # Scope is a list of slash-path strings, e.g. `["team/eng"]`. A `key/value`
 # path narrows the write region; fewer path segments make a memory visible to

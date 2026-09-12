@@ -1,4 +1,4 @@
-# A small, self-contained JSON layer for the Spectron client.
+# A small, self-contained JSON layer for the AgentMemory client.
 #
 # `JsonValue` is a parsed JSON tree (the same recursive-struct shape the CBOR
 # decoder uses). `parse_json` turns a response body into one. `JsonBuilder`

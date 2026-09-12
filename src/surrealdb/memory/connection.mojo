@@ -4,18 +4,18 @@
 # knows how to issue a single request: build the URL, attach the standard
 # headers (`API-KEY`, `Accept`, `User-Agent`, and an `Idempotency-Key` for
 # marked writes), retry idempotent calls on transient failures, and map a
-# non-2xx response onto a typed `SpectronApiError`.
+# non-2xx response onto a typed `MemoryApiError`.
 #
 # Auth follows the OpenAPI security scheme in `doc/spec/enduser.swagger.json`:
 # an `API-KEY` request header (no `Bearer` prefix). The key is taken from the
-# constructor or, when omitted, the `SPECTRON_API_KEY` environment variable.
+# constructor or, when omitted, the `AGENT_MEMORY_API_KEY` environment variable.
 
 from std.collections import List, Optional
 from std.os import getenv
 
 from ..transport._http_client import HttpUrl, parse_http_url
 
-from .errors import raise_for_status, fail_transport, SpectronErrorKind
+from .errors import raise_for_status, fail_transport, MemoryErrorKind
 from .http import Header, HttpResponse, http_request
 from .json import parse_json
 from .retry import (
@@ -34,12 +34,12 @@ comptime SDK_VERSION = "0.1.0"
 def resolve_token(api_key: Optional[String]) raises -> String:
     if api_key and (api_key.value()).byte_length() > 0:
         return api_key.value()
-    var from_env = getenv("SPECTRON_API_KEY", "")
+    var from_env = getenv("AGENT_MEMORY_API_KEY", "")
     if from_env.byte_length() > 0:
         return from_env
     raise Error(
-        SpectronErrorKind.AUTH
-        + "(-1): no API key provided; pass `api_key` or set SPECTRON_API_KEY"
+        MemoryErrorKind.AUTH
+        + "(-1): no API key provided; pass `api_key` or set AGENT_MEMORY_API_KEY"
     )
 
 
