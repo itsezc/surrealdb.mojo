@@ -216,7 +216,10 @@ struct Value(Copyable, Movable, Sized, Stringable):
     def set(items: List[Value] = List[Value]()) -> Value:
         var v = Value()
         v.kind = ValueKind.SET
-        v._items = items.copy()
+        # A set holds each value once.
+        for item in items:
+            if not v._has_item(item):
+                v._items.append(item.copy())
         return v^
 
     @staticmethod
@@ -482,10 +485,18 @@ struct Value(Copyable, Movable, Sized, Stringable):
         self._items.append(value.copy())
 
     def append(mut self, value: Value):
-        """Appends to an array or set."""
+        """Appends to an array, or adds to a set if not already in it."""
         if self.kind != ValueKind.ARRAY and self.kind != ValueKind.SET:
             raise Error("cannot append to a " + self.kind + " value")
+        if self.kind == ValueKind.SET and self._has_item(value):
+            return
         self._items.append(value.copy())
+
+    fn _has_item(self, value: Value) -> Bool:
+        for item in self._items:
+            if item == value:
+                return True
+        return False
 
     # ----- comparison ---------------------------------------------------
 
@@ -514,9 +525,17 @@ struct Value(Copyable, Movable, Sized, Stringable):
             or len(self._keys) != len(other._keys)
         ):
             return False
-        for i in range(len(self._keys)):
-            if self._keys[i] != other._keys[i]:
-                return False
+        if self.kind == ValueKind.OBJECT:
+            # Field order carries no meaning: match fields by name.
+            for i in range(len(self._keys)):
+                var found = False
+                for j in range(len(other._keys)):
+                    if other._keys[j] == self._keys[i]:
+                        found = self._items[i] == other._items[j]
+                        break
+                if not found:
+                    return False
+            return True
         for i in range(len(self._items)):
             if not (self._items[i] == other._items[i]):
                 return False
@@ -800,6 +819,15 @@ fn _civil_from_days(days: Int) -> Tuple[Int, Int, Int]:
     return Tuple(y, m, d)
 
 
+fn _days_in_month(year: Int, month: Int) -> Int:
+    if month == 2:
+        var leap = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+        return 29 if leap else 28
+    if month == 4 or month == 6 or month == 9 or month == 11:
+        return 30
+    return 31
+
+
 fn days_from_civil(year: Int, month: Int, day: Int) -> Int:
     """Days since 1970-01-01 for a proleptic Gregorian date."""
     var y = year - 1 if month <= 2 else year
@@ -880,11 +908,22 @@ def parse_datetime(text: String) -> DateTime:
     elif i < n and (Int(b[i]) == 0x2B or Int(b[i]) == 0x2D):  # '+' / '-'
         var sign = 1 if Int(b[i]) == 0x2B else -1
         expect(i + 3, 0x3A)
-        offset = sign * (digits(i + 1, 2) * 3_600 + digits(i + 4, 2) * 60)
+        var offset_hours = digits(i + 1, 2)
+        var offset_minutes = digits(i + 4, 2)
+        if offset_hours > 23 or offset_minutes > 59:
+            raise Error("invalid datetime: " + text)
+        offset = sign * (offset_hours * 3_600 + offset_minutes * 60)
         i += 6
     else:
         raise Error("invalid datetime: " + text)
     if i != n:
+        raise Error("invalid datetime: " + text)
+    # Reject out-of-range fields rather than normalising them into another
+    # instant. A second of 60 is a leap second, which RFC 3339 allows.
+    if (
+        month < 1 or month > 12 or day < 1 or day > _days_in_month(year, month)
+        or hour > 23 or minute > 59 or second > 60
+    ):
         raise Error("invalid datetime: " + text)
     var secs = days_from_civil(year, month, day) * 86_400
     secs += hour * 3_600 + minute * 60 + second - offset
