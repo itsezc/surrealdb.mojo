@@ -846,8 +846,19 @@ def parse_datetime(text: String) -> DateTime:
             v = v * 10 + (c - 0x30)
         return v
 
+    @parameter
+    fn expect(at: Int, c: Int) raises:
+        if at >= n or Int(b[at]) != c:
+            raise Error("invalid datetime: " + text)
+
     if n < 20:
         raise Error("invalid datetime: " + text)
+    expect(4, 0x2D)  # '-'
+    expect(7, 0x2D)
+    if Int(b[10]) != 0x54 and Int(b[10]) != 0x74:  # 'T' / 't'
+        raise Error("invalid datetime: " + text)
+    expect(13, 0x3A)  # ':'
+    expect(16, 0x3A)
     var year = digits(0, 4)
     var month = digits(5, 2)
     var day = digits(8, 2)
@@ -868,6 +879,7 @@ def parse_datetime(text: String) -> DateTime:
         i += 1
     elif i < n and (Int(b[i]) == 0x2B or Int(b[i]) == 0x2D):  # '+' / '-'
         var sign = 1 if Int(b[i]) == 0x2B else -1
+        expect(i + 3, 0x3A)
         offset = sign * (digits(i + 1, 2) * 3_600 + digits(i + 4, 2) * 60)
         i += 6
     else:

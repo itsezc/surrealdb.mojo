@@ -166,9 +166,11 @@ struct _Reader:
         if tag == CborTags.DECIMAL_STRING:
             return Value.decimal(_text(inner, tag))
         if tag == CborTags.CUSTOM_DATETIME:
-            if not inner.is_array() or len(inner) != 2:
-                raise Error("CBOR: tag 12 must wrap [seconds, nanos]")
-            return Value.datetime(DateTime(inner[0].as_int(), inner[1].as_int()))
+            # The server always writes both; nanos may be left out.
+            if not inner.is_array() or len(inner) < 1 or len(inner) > 2:
+                raise Error("CBOR: tag 12 must wrap [seconds, nanos?]")
+            var nanos = inner[1].as_int() if len(inner) == 2 else 0
+            return Value.datetime(DateTime(inner[0].as_int(), nanos))
         if tag == CborTags.SPEC_DATETIME:
             return Value.datetime(parse_datetime(_text(inner, tag)))
         if tag == CborTags.DURATION_STRING:
