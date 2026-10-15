@@ -9,12 +9,12 @@ channels = [
 ]
 platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
 description = "Pure-Mojo SurrealDB v3 SDK with CBOR transport"
-version = "0.1.0"
+version = "0.2.0"
 preview = ["pixi-build"]
 
 [tasks]
 check = "mkdir -p build && mojo package src/surrealdb -o build/surrealdb.mojopkg"
-test-unit = "mojo run -I src tests/unit/test_cbor.mojo && mojo run -I src tests/unit/test_json.mojo && mojo run -I src tests/unit/test_rpc.mojo && mojo run -I src tests/unit/test_errors.mojo && mojo run -I src tests/unit/test_engine.mojo && mojo run -I src tests/unit/test_query_builder.mojo && mojo run -I src tests/unit/test_value_encoder.mojo && mojo run -I src tests/unit/test_value_decoder.mojo && mojo run -I src tests/unit/test_value.mojo && mojo run -I src tests/unit/test_events.mojo && mojo run -I src tests/unit/test_ws_frame.mojo"
+test-unit = "mojo run -I src tests/unit/test_cbor.mojo && mojo run -I src tests/unit/test_json.mojo && mojo run -I src tests/unit/test_rpc.mojo && mojo run -I src tests/unit/test_errors.mojo && mojo run -I src tests/unit/test_engine.mojo && mojo run -I src tests/unit/test_query_builder.mojo && mojo run -I src tests/unit/test_value_encoder.mojo && mojo run -I src tests/unit/test_value_decoder.mojo && mojo run -I src tests/unit/test_value.mojo && mojo run -I src tests/unit/test_events.mojo && mojo run -I src tests/unit/test_ws_frame.mojo && mojo run -I src tests/unit/test_version.mojo"
 test-integration = "./scripts/run_integration.sh"
 test-integration-https = "./scripts/run_integration_https.sh"
 bench = "mojo run -I src tests/benchmarks/bench_cbor.mojo"

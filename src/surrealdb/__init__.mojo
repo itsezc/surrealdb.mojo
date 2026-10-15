@@ -94,6 +94,8 @@ from .value import (
 
 
 comptime SDK_NAME = "surrealdb.mojo"
+# Must match `version` in pixi.toml; tests/unit/test_version.mojo checks.
 comptime SDK_VERSION = "0.2.0"
+# Servers this SDK is tested against: 3.x and the 4.0 line.
 comptime SURREALDB_COMPAT_MIN = "3.0.0"
-comptime SURREALDB_COMPAT_MAX_EXCLUSIVE = "4.0.0"
+comptime SURREALDB_COMPAT_MAX_EXCLUSIVE = "5.0.0"
