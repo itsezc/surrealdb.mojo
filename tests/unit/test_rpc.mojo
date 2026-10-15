@@ -111,6 +111,14 @@ def test_query_json_format_bindings():
     typed.put("d", Value(Duration(90, 0)))
     with assert_raises(contains="CBOR"):
         _ = builder.query("RETURN $d;", typed)
+    # JSON writes NONE as null, which the server reads as NULL.
+    var none = Value.object()
+    none.put("n", Value.none())
+    with assert_raises(contains="CBOR"):
+        _ = builder.query("RETURN $n;", none)
+    var null = Value.object()
+    null.put("n", Value.null())
+    _ = builder.query("RETURN $n;", null)
 
 
 def test_query_rejects_bad_bindings():

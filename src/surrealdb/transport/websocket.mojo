@@ -21,6 +21,7 @@ from ._socket import (
     tcp_close,
     tcp_connect_fd,
     tcp_read_some,
+    tcp_set_recv_timeout_ms,
     tcp_wait_readable,
     tcp_write_all,
 )
@@ -45,6 +46,9 @@ from ._ws_frame import (
 )
 from .._random import random_bytes
 from .engine_trait import EngineCapabilities
+
+# How long a blocking socket read waits before the connection is given up.
+comptime _RECV_TIMEOUT_MS = 30_000
 
 
 struct WebSocketTransport(Copyable, Movable):
@@ -144,7 +148,7 @@ struct WebSocketTransport(Copyable, Movable):
                 fail_connection("invalid ws port")
             port = UInt16(p)
 
-        self.fd = tcp_connect_fd(host, port, timeout_seconds=30)
+        self.fd = tcp_connect_fd(host, port, timeout_seconds=_RECV_TIMEOUT_MS // 1000)
         try:
             if is_tls:
                 @parameter
@@ -223,14 +227,18 @@ struct WebSocketTransport(Copyable, Movable):
         if found or not self.connected:
             return found^
         var deadline = perf_counter_ns() + UInt(max(timeout_ms, 0)) * 1_000_000
-        # Past the deadline the socket is read once more, without waiting,
-        # and no further: another live query's steady traffic would
-        # otherwise keep the socket readable and this loop running.
+        # Past the deadline the socket is read once more without waiting,
+        # and after that only to finish a frame that is already partly
+        # read: another live query's steady traffic would otherwise keep
+        # the socket readable and this loop running.
         var last_read = False
+        var finished_after_deadline = False
         while True:
             # Frames already buffered first; they may hold several messages.
             var frame = self._take_buffered_frame()
             if frame:
+                if last_read:
+                    finished_after_deadline = True
                 var body = frame.value()[1].copy()
                 if self._is_data(frame.value()[0], body):
                     # No request is in flight, so any data frame that isn't
@@ -244,7 +252,7 @@ struct WebSocketTransport(Copyable, Movable):
             if timeout_ms >= 0:
                 var now = perf_counter_ns()
                 if now >= deadline:
-                    if last_read:
+                    if last_read and (finished_after_deadline or len(self.receive_buffer) == 0):
                         return None
                     last_read = True
                     wait_ms = 0
@@ -253,7 +261,7 @@ struct WebSocketTransport(Copyable, Movable):
                     wait_ms = Int((deadline - now + 999_999) // 1_000_000)
             if not self._wait_readable(wait_ms):
                 return None
-            self._read_more()
+            self._read_more(max(wait_ms, 1) if timeout_ms >= 0 else -1)
 
     def _pop_notification(mut self, query_id: Optional[String]) -> Optional[LiveNotification]:
         for i in range(len(self.pending_notifications)):
@@ -356,11 +364,28 @@ struct WebSocketTransport(Copyable, Movable):
         self.receive_buffer = remaining^
         return Optional(Tuple(frame.opcode, frame.payload.copy()))
 
-    def _read_more(mut self):
+    def _read_more(mut self, timeout_ms: Int = -1):
+        """Reads what the socket has. With `timeout_ms`, a wss read waits
+        at most that long: a readable socket may hold only part of a TLS
+        record, and SSL_read would otherwise block for the rest."""
         # Read into a local to sidestep Mojo's alias checker; copying
         # into receive_buffer afterwards keeps it happy.
         var chunk = List[UInt8]()
-        var got = self._raw_read(chunk, 4096)
+        var got: Int
+        @parameter
+        if https_built():
+            if self.tls_ssl != 0 and timeout_ms >= 0:
+                tcp_set_recv_timeout_ms(self.fd, timeout_ms)
+                try:
+                    got = tls_read_some(self.tls_ssl, chunk, 4096, timeout_ok=True)
+                finally:
+                    tcp_set_recv_timeout_ms(self.fd, _RECV_TIMEOUT_MS)
+                if got < 0:
+                    return
+            else:
+                got = self._raw_read(chunk, 4096)
+        else:
+            got = self._raw_read(chunk, 4096)
         if got == 0:
             self._drop_connection()
             fail_connection("websocket: peer closed the connection")

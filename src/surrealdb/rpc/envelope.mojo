@@ -102,6 +102,19 @@ struct RequestBuilder(Copyable, Movable):
         params.append(self._text(database))
         return self.make(RpcMethod.USE, params=params^, session=session)
 
+    def use_values(
+        mut self,
+        namespace: Value,
+        database: Value,
+        session: Optional[String] = None,
+    ) -> RpcRequest:
+        """`use` with each side as the server reads it: a string selects,
+        NULL clears, NONE leaves the current selection."""
+        var params = List[List[UInt8]]()
+        params.append(self.value(namespace))
+        params.append(self.value(database))
+        return self.make(RpcMethod.USE, params=params^, session=session)
+
     def value(self, v: Value) -> List[UInt8]:
         """`v` encoded in this builder's wire format."""
         if self._is_json():
@@ -245,13 +258,14 @@ struct RequestBuilder(Copyable, Movable):
 
 def _check_plain_json(v: Value):
     """JSON has no type tags, so a duration, record id, UUID and so on would
-    reach the server as a string. Refuse rather than change the type."""
+    reach the server as a string, and NONE as NULL. Refuse rather than
+    change the type."""
     var kind = v.kind
     if kind == ValueKind.ARRAY or kind == ValueKind.OBJECT:
         for item in v.items():
             _check_plain_json(item)
     elif not (
-        kind == ValueKind.NONE or kind == ValueKind.NULL or kind == ValueKind.BOOL
+        kind == ValueKind.NULL or kind == ValueKind.BOOL
         or kind == ValueKind.INT or kind == ValueKind.FLOAT or kind == ValueKind.STRING
     ):
         fail_serialization(
