@@ -60,9 +60,6 @@ struct _Reader:
         var v = 0
         for _ in range(count):
             v = (v << 8) | self._byte()
-        if v < 0:
-            # Above Int.MAX: no length or integer this SDK can hold.
-            raise Error("CBOR: value out of range")
         return v
 
     def _take(mut self, n: Int) -> List[UInt8]:
@@ -95,6 +92,10 @@ struct _Reader:
             raise Error("CBOR: unsupported simple value " + String(ai))
 
         var arg = self._uint(ai)
+        if arg < 0:
+            # Above Int.MAX: no integer, length or count this SDK can hold.
+            # (Floats were read above, so their sign bit never lands here.)
+            raise Error("CBOR: value out of range")
         if major == 0:
             return Value.integer(arg)
         if major == 1:
