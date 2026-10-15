@@ -3,7 +3,11 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Pick a SurrealDB runner: the local CLI if available, otherwise docker compose.
+# Pick a SurrealDB runner: $SURREAL_BIN or the local CLI if available,
+# otherwise docker compose. $SURREAL_PORT picks the port (default 8000).
+SURREAL_BIN="${SURREAL_BIN:-surreal}"
+SURREAL_PORT="${SURREAL_PORT:-8000}"
+export SURREAL_HOST="127.0.0.1:${SURREAL_PORT}"
 SURREAL_PID=""
 USE_DOCKER=0
 
@@ -18,10 +22,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if command -v surreal >/dev/null 2>&1; then
-  echo "Using local SurrealDB CLI ($(surreal version 2>&1 | head -n1))"
-  surreal start \
-    --bind 127.0.0.1:8000 \
+if command -v "${SURREAL_BIN}" >/dev/null 2>&1; then
+  echo "Using local SurrealDB CLI ($("${SURREAL_BIN}" version 2>&1 | head -n1))"
+  "${SURREAL_BIN}" start \
+    --bind "${SURREAL_HOST}" \
     --user root \
     --pass root \
     --log warn \
@@ -35,7 +39,7 @@ fi
 
 # Wait for /health to respond before driving the tests.
 for _ in $(seq 1 30); do
-  if curl -sf -o /dev/null http://127.0.0.1:8000/health; then
+  if curl -sf -o /dev/null "http://${SURREAL_HOST}/health"; then
     break
   fi
   sleep 1

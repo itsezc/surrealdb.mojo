@@ -28,12 +28,14 @@ jobs:
         run: pixi run test-unit
 
   integration:
-    name: integration (${{ matrix.os }})
+    name: integration (${{ matrix.os }}, surrealdb ${{ matrix.surrealdb }})
     needs: build-and-test
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        # Latest 3.x release, pinned, plus the nightly build (the 4.0 line).
+        surrealdb: ["v3.3.4", "nightly"]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -42,8 +44,18 @@ jobs:
       - name: Install pixi
         uses: prefix-dev/setup-pixi@ba3bb36eb2066252b2363392b7739741bb777659 # v0.8.1
 
-      - name: Install SurrealDB CLI
-        run: curl -sSf https://install.surrealdb.com | sh
+      - name: Install SurrealDB ${{ matrix.surrealdb }}
+        run: |
+          if [ "${{ matrix.surrealdb }}" = "nightly" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://install.surrealdb.com | sh -s -- --nightly
+          else
+            curl --proto '=https' --tlsv1.2 -sSf https://install.surrealdb.com | sh -s -- --version ${{ matrix.surrealdb }}
+          fi
+          # The installer falls back to ~/.surrealdb when /usr/local/bin isn't writable.
+          echo "$HOME/.surrealdb" >> "$GITHUB_PATH"
+
+      - name: Show SurrealDB version
+        run: surreal version
 
       - name: Integration tests (HTTP)
         run: pixi run test-integration

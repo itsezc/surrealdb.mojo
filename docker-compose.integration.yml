@@ -1,8 +1,8 @@
 services:
   surrealdb:
-    image: surrealdb/surrealdb:3
+    image: ${SURREAL_IMAGE:-surrealdb/surrealdb:v3.3.4}
     ports:
-      - "8000:8000"
+      - "${SURREAL_PORT:-8000}:8000"
     command:
       - start
       - --log

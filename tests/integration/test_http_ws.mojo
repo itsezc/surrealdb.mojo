@@ -1,5 +1,6 @@
 from std.testing import TestSuite, assert_true, assert_false
 from std.collections import Optional, List
+from std.os import getenv
 
 from surrealdb import (
     AsyncSurrealClient,
@@ -10,10 +11,22 @@ from surrealdb import (
 
 
 # Integration tests assume a SurrealDB instance is listening on
-# http://localhost:8000 (and the same hostname for ws://).
+# $SURREAL_HOST (default localhost:8000), over both http:// and ws://.
 #
 # Both transports are exercised: HTTP via Basic auth (stateless), WS via
 # the `signin` RPC followed by `use("test","test")` (stateful session).
+
+
+def _host() -> String:
+    return getenv("SURREAL_HOST", "localhost:8000")
+
+
+def _http_url() -> String:
+    return "http://" + _host() + "/rpc"
+
+
+def _ws_url() -> String:
+    return "ws://" + _host() + "/rpc"
 
 
 def _root_creds() -> List[UInt8]:
@@ -27,7 +40,7 @@ def _root_creds() -> List[UInt8]:
 def test_http_engine_builds():
     var client = AsyncSurrealClient()
     _ = client.connect(
-        "http://localhost:8000/rpc",
+        _http_url(),
         ConnectOptions(namespace=Optional(String("test")), database=Optional(String("test"))),
     )
     assert_true(client.is_connected())
@@ -36,7 +49,7 @@ def test_http_engine_builds():
 def test_http_query_returns_ok():
     var client = AsyncSurrealClient()
     _ = client.connect(
-        "http://localhost:8000/rpc",
+        _http_url(),
         ConnectOptions(
             namespace=Optional(String("test")),
             database=Optional(String("test")),
@@ -50,7 +63,7 @@ def test_http_query_returns_ok():
 def test_http_query_returns_ok_json():
     var client = AsyncSurrealClient()
     _ = client.connect(
-        "http://localhost:8000/rpc",
+        _http_url(),
         ConnectOptions(
             namespace=Optional(String("test")),
             database=Optional(String("test")),
@@ -64,7 +77,7 @@ def test_http_query_returns_ok_json():
 
 def test_http_close_resets_state():
     var client = AsyncSurrealClient()
-    _ = client.connect("http://localhost:8000/rpc")
+    _ = client.connect(_http_url())
     assert_true(client.is_connected())
     client.close()
     assert_false(client.is_connected())
@@ -76,7 +89,7 @@ def test_http_close_resets_state():
 def test_ws_signin_and_query():
     var client = AsyncSurrealClient()
     _ = client.connect(
-        "ws://localhost:8000/rpc",
+        _ws_url(),
         ConnectOptions(
             namespace=Optional(String("test")),
             database=Optional(String("test")),
@@ -93,7 +106,7 @@ def test_ws_signin_and_query():
 def _ws_client_root() -> AsyncSurrealClient:
     var client = AsyncSurrealClient()
     _ = client.connect(
-        "ws://localhost:8000/rpc",
+        _ws_url(),
         ConnectOptions(
             namespace=Optional(String("test")),
             database=Optional(String("test")),
@@ -110,7 +123,7 @@ def _ws_client_root() -> AsyncSurrealClient:
 def _http_client_root() -> AsyncSurrealClient:
     var client = AsyncSurrealClient()
     _ = client.connect(
-        "http://localhost:8000/rpc",
+        _http_url(),
         ConnectOptions(
             namespace=Optional(String("test")),
             database=Optional(String("test")),
