@@ -147,9 +147,9 @@ struct CborValueDecoder:
 
         # bytes
         if major == 2:
-            var end = cursor + value
-            if end > len(payload):
+            if value < 0 or value > len(payload) - cursor:
                 return Tuple(DecodedValue.null(), at)
+            var end = cursor + value
             var b = List[UInt8](capacity=value)
             for i in range(cursor, end):
                 b.append(payload[i])
@@ -157,9 +157,9 @@ struct CborValueDecoder:
 
         # text
         if major == 3:
-            var end = cursor + value
-            if end > len(payload):
+            if value < 0 or value > len(payload) - cursor:
                 return Tuple(DecodedValue.null(), at)
+            var end = cursor + value
             var b = List[UInt8](capacity=value)
             for i in range(cursor, end):
                 b.append(payload[i])
@@ -170,6 +170,8 @@ struct CborValueDecoder:
             var items = List[DecodedValue]()
             var pos = cursor
             for _ in range(value):
+                if pos >= len(payload):
+                    return Tuple(DecodedValue.null(), at)  # truncated
                 var item = self._decode_at(payload, pos)
                 items.append(item[0].copy())
                 pos = item[1]
@@ -180,6 +182,8 @@ struct CborValueDecoder:
             var items = List[DecodedValue]()
             var pos = cursor
             for _ in range(value * 2):
+                if pos >= len(payload):
+                    return Tuple(DecodedValue.null(), at)  # truncated
                 var item = self._decode_at(payload, pos)
                 items.append(item[0].copy())
                 pos = item[1]
