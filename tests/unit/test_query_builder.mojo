@@ -9,8 +9,9 @@ from surrealdb.query_builder import (
     UpdateBuilder,
     UpsertBuilder,
     parse_target,
+    render_target,
 )
-from surrealdb.value import ValueKind
+from surrealdb.value import Value, ValueKind
 
 
 def test_select_builder_basic():
@@ -151,6 +152,18 @@ def test_parse_target():
     assert_equal(parse_target("person:-7").record_key().as_int(), -7)
     assert_equal(parse_target("person:`a:b`").record_key().as_string(), "a:b")
     assert_equal(parse_target("person:⟨a b⟩").record_key().as_string(), "a b")
+    # The whole signed 64-bit range is numeric; beyond it is a string key.
+    assert_equal(parse_target("person:1000000000000000000").record_key().as_int(), 1000000000000000000)
+    assert_equal(parse_target("person:9223372036854775807").record_key().as_int(), Int.MAX)
+    assert_equal(parse_target("person:-9223372036854775808").record_key().as_int(), Int.MIN)
+    assert_equal(parse_target("person:9223372036854775808").record_key().as_string(), "9223372036854775808")
+    assert_equal(parse_target("person:-9223372036854775809").record_key().as_string(), "-9223372036854775809")
+    # Escapes inside backticks are decoded, not kept.
+    assert_equal(parse_target("person:`a\\`b`").record_key().as_string(), "a`b")
+    assert_equal(parse_target("person:`a\\\\b`").record_key().as_string(), "a\\b")
+    assert_equal(render_target(parse_target("person:`a\\`b`")), "person:`a\\`b`")
+    # Identifiers starting with a digit are quoted.
+    assert_equal(render_target(Value.table("10_product")), "`10_product`")
     with assert_raises():
         _ = parse_target("person:")
     with assert_raises():

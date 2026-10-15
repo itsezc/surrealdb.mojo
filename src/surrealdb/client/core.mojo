@@ -107,8 +107,19 @@ struct AsyncSurrealClient(Copyable, Movable):
                 _check(self._send(self._s[].request_builder.use_ns_db(
                     self._s[].namespace.value(), self._s[].database.value()
                 )))
-            if self._s[].access_token and not _is_scheme_token(self._s[].access_token.value()):
-                _check(self._send(self._s[].request_builder.authenticate(self._s[].access_token.value())))
+            if self._s[].access_token:
+                # The upgrade request carries no Authorization header, so
+                # the token is sent with `authenticate` instead.
+                var token = self._s[].access_token.value()
+                if token.startswith("Bearer "):
+                    token = String(token[7 : len(token)])
+                elif _is_scheme_token(token):
+                    self.close()
+                    fail_unsupported_feature(
+                        "Basic and Digest credentials only work over HTTP;"
+                        " over WebSocket use signin() or a token"
+                    )
+                _check(self._send(self._s[].request_builder.authenticate(token)))
         return True
 
     def close(mut self):

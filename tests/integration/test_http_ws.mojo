@@ -590,6 +590,19 @@ def test_ws_connect_options_apply():
     var ns = client.query("RETURN session::ns();").take(0)
     assert_true(ns.as_string() == "test")
 
+    # The documented "Bearer <jwt>" form works too.
+    var bearer = AsyncSurrealClient()
+    _ = bearer.connect(_ws_url(), ConnectOptions(access_token=Optional("Bearer " + token)))
+    assert_true(not _raises(bearer, "INFO FOR ROOT;"))
+    # Basic credentials can't be sent over WebSocket; say so.
+    var basic = AsyncSurrealClient()
+    var raised = False
+    try:
+        _ = basic.connect(_ws_url(), ConnectOptions(access_token=Optional(String("Basic cm9vdDpyb290"))))
+    except e:
+        raised = String(e).find("signin") >= 0
+    assert_true(raised)
+
 
 # ---------- Shared client state ----------
 
