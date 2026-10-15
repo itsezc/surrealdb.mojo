@@ -604,6 +604,16 @@ def test_ws_connect_options_apply():
     except e:
         raised = String(e).find("signin") >= 0
     assert_true(raised)
+    assert_true(not basic.is_connected())
+    # A token the server rejects leaves the client closed, too.
+    var bad = AsyncSurrealClient()
+    raised = False
+    try:
+        _ = bad.connect(_ws_url(), ConnectOptions(access_token=Optional(String("not-a-jwt"))))
+    except:
+        raised = True
+    assert_true(raised)
+    assert_true(not bad.is_connected())
 
 
 # ---------- Shared client state ----------
