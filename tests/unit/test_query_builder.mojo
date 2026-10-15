@@ -174,6 +174,13 @@ def test_parse_target():
     assert_equal(render_target(quoted), "`my-table`:alice")
     assert_equal(parse_target("`a:b`").kind, ValueKind.TABLE)
     assert_equal(render_target(parse_target("`a:b`")), "`a:b`")
+    # A UUID literal key stays a UUID.
+    var uid = parse_target("person:u'550e8400-e29b-41d4-a716-446655440000'")
+    assert_equal(uid.record_key().kind, ValueKind.UUID)
+    assert_equal(render_target(uid), "person:u'550e8400-e29b-41d4-a716-446655440000'")
+    assert_equal(parse_target('person:u"550e8400-e29b-41d4-a716-446655440000"').record_key().kind, ValueKind.UUID)
+    with assert_raises(contains="UUID"):
+        _ = parse_target("person:u'not-a-uuid'")
     # Structured keys can't be given as text.
     with assert_raises(contains="RecordId"):
         _ = parse_target("weather:['London', '2025-02-14']")
