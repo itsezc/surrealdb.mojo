@@ -144,6 +144,35 @@ def test_a_frame_already_on_the_socket_is_finished_after_the_deadline():
     tcp_close(fds[1])
 
 
+def test_taking_notifications_returns_a_snapshot():
+    """poll_notifications() looped on next_notification(0), and each call
+    read the socket again, so a steady stream kept it from returning."""
+    var fds = List[Int32](length=2, fill=0)
+    assert_equal(external_call["socketpair", Int32](Int32(1), Int32(1), Int32(0), fds.unsafe_ptr()), 0)
+    var payload = encode_value(_notification(Value(Uuid(_QID))))
+    var frames = List[UInt8]()
+    while len(frames) < 6000:
+        frames.append(UInt8(0x82))
+        frames.append(UInt8(len(payload)))
+        frames.extend(payload.copy())
+    var total = len(frames) // (len(payload) + 2)
+    tcp_write_all(fds[1], Span(frames))
+    var ws = WebSocketTransport("ws://127.0.0.1:9/rpc")
+    ws.fd = fds[0]
+    ws.connected = True
+    var first = ws.take_notifications()
+    assert_true(len(first) > 0 and len(first) < total)
+    assert_equal(len(ws.pending_notifications), 0)
+    # The rest comes with later calls.
+    var seen = len(first)
+    for _ in range(10):
+        seen += len(ws.take_notifications())
+    assert_equal(seen, total)
+    ws.connected = False
+    tcp_close(fds[0])
+    tcp_close(fds[1])
+
+
 def test_a_dropped_connection_is_not_silently_reopened():
     """After the peer went away, the next request opened a new socket with
     none of the session's namespace, database or authentication."""

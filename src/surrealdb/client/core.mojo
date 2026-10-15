@@ -175,11 +175,20 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
     ):
         var req = self._s[].request_builder.use_ns_db(namespace, database, session=session)
+        var previous_ns = self._s[].namespace
+        var previous_db = self._s[].database
         if not session:
             # Set first, so an HTTP request already carries the new headers.
             self._s[].namespace = Optional(namespace)
             self._s[].database = Optional(database)
-        _check(self._send(req))
+        try:
+            _check(self._send(req))
+        except e:
+            # A rejected scope isn't kept for later requests.
+            if not session:
+                self._s[].namespace = previous_ns
+                self._s[].database = previous_db
+            raise e^
 
     def query(
         mut self,
@@ -518,11 +527,13 @@ struct AsyncSurrealClient(Copyable, Movable):
         var credentials_cbor: List[UInt8],
         session: Optional[String] = None,
     ) -> RpcResponse:
+        var scope = self._scope_of(credentials_cbor)
         var resp = self._send(self._s[].request_builder.signin(credentials_cbor^, session=session))
         if resp.is_ok() and not session:
             var token = _token_of(resp.result_value)
             if token:
                 self._s[].access_token = token
+            self._take_scope(scope)
         return resp^
 
     def signup(
@@ -530,12 +541,48 @@ struct AsyncSurrealClient(Copyable, Movable):
         var credentials_cbor: List[UInt8],
         session: Optional[String] = None,
     ) -> RpcResponse:
+        var scope = self._scope_of(credentials_cbor)
         var resp = self._send(self._s[].request_builder.signup(credentials_cbor^, session=session))
         if resp.is_ok() and not session:
             var token = _token_of(resp.result_value)
             if token:
                 self._s[].access_token = token
+            self._take_scope(scope)
         return resp^
+
+    def _scope_of(self, credentials: List[UInt8]) -> Optional[Tuple[Optional[String], Optional[String]]]:
+        """The namespace and database named by signin or signup
+        credentials (`NS`/`ns`, `DB`/`db`), if they name a namespace."""
+        var creds: Value
+        try:
+            if self._s[].format == "json":
+                creds = decode_json_value(credentials)
+            else:
+                creds = decode_value(credentials)
+        except:
+            return None
+        if not creds.is_object():
+            return None
+        var ns = Optional[String](None)
+        var db = Optional[String](None)
+        for key in ["NS", "ns"]:
+            var v = creds.get(key)
+            if not ns and v and v.value().is_string():
+                ns = Optional(v.value().as_string())
+        for key in ["DB", "db"]:
+            var v = creds.get(key)
+            if not db and v and v.value().is_string():
+                db = Optional(v.value().as_string())
+        if not ns:
+            return None
+        return Optional(Tuple(ns, db))
+
+    def _take_scope(mut self, scope: Optional[Tuple[Optional[String], Optional[String]]]):
+        """A namespace or database user is signed in to the scope its
+        credentials name, so later HTTP requests carry that scope."""
+        if scope:
+            self._s[].namespace = scope.value()[0]
+            self._s[].database = scope.value()[1]
 
     def authenticate(
         mut self,
@@ -617,13 +664,13 @@ struct AsyncSurrealClient(Copyable, Movable):
         return self._s[].active_engine.value().next_notification(timeout_ms, query_id)
 
     def poll_notifications(mut self) -> List[LiveNotification]:
-        """Every notification that has already arrived, without waiting."""
-        var out = List[LiveNotification]()
-        while True:
-            var notif = self.next_notification(0)
-            if not notif:
-                return out^
-            out.append(notif.value().copy())
+        """Every notification that has already arrived, without waiting.
+        Returns once what was there is taken, even while more streams in."""
+        if not self.capabilities().live_queries:
+            fail_unsupported_feature("live queries are not supported by this engine")
+        if not self._s[].active_engine:
+            return List[LiveNotification]()
+        return self._s[].active_engine.value().take_notifications()
 
     # --- Sessions ---
 
