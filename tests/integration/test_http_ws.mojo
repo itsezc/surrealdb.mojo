@@ -5,8 +5,13 @@ from std.os import getenv
 from surrealdb import (
     AsyncSurrealClient,
     CborCodec,
+    CborValueDecoder,
+    CborValueEncoder,
     ConnectOptions,
+    DecodedValue,
+    Duration,
     RpcFormat,
+    Uuid,
 )
 
 
@@ -226,6 +231,53 @@ def test_http_transaction_inline_cancel_rolls_back():
     assert_true(sel.is_ok())
     var raw = sel.result.value() if sel.result else String("")
     assert_true(raw.find("bolt:x") < 0)
+
+
+# ---------- Wire types ----------
+
+
+def _first_result(resp_raw: List[UInt8]) -> DecodedValue:
+    """`query` returns [{result, status, time}, ...]; pull the first `result`."""
+    var decoder = CborValueDecoder()
+    var top = decoder.decode(resp_raw)
+    assert_true(top.kind == "array" and len(top.array_items) > 0)
+    var stmt = top.array_items[0].copy()
+    assert_true(stmt.kind == "map")
+    for i in range(0, len(stmt.array_items), 2):
+        if stmt.array_items[i].text_val == "result":
+            return stmt.array_items[i + 1].copy()
+    raise Error("statement has no result")
+
+
+def test_ws_duration_round_trip():
+    """Durations are sent as tag 14 [secs, nanos], which the server reads
+    back as the same duration, and decoded from the server's tag 14."""
+    var client = _ws_client_root()
+    var enc = CborValueEncoder()
+    client.set("d", enc.encode_duration(Duration(5401, 500_000_000)))
+    var check = client.query("RETURN $d == 1h30m1s500ms;")
+    assert_true(_first_result(check.result_raw).bool_val)
+
+    var decoder = CborValueDecoder()
+    var echoed = decoder.to_duration(_first_result(client.query("RETURN $d;").result_raw))
+    assert_true(echoed.seconds == 5401 and echoed.nanos == 500_000_000)
+
+    var zero = decoder.to_duration(_first_result(client.query("RETURN 0ns;").result_raw))
+    assert_true(zero.seconds == 0 and zero.nanos == 0)
+
+
+def test_ws_uuid_round_trip():
+    """The server sends UUIDs as tag 37 bytes; they decode to the canonical
+    string and re-encode to a value the server sees as equal."""
+    var client = _ws_client_root()
+    var text = String("0189f5d8-2a3c-7c0e-9b1d-3f6a5e4c2b1a")
+    var decoder = CborValueDecoder()
+    var u = decoder.to_uuid(_first_result(client.query("RETURN u'" + text + "';").result_raw))
+    assert_true(u.value == text)
+
+    client.set("u", CborValueEncoder().encode_uuid(u))
+    var check = client.query("RETURN type::is_uuid($u) AND $u == u'" + text + "';")
+    assert_true(_first_result(check.result_raw).bool_val)
 
 
 def main():

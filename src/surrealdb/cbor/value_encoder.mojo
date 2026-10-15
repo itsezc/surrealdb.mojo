@@ -28,57 +28,40 @@ struct CborValueEncoder:
 
     def encode_record_id(self, r: RecordId) -> List[UInt8]:
         # tag(8, [table_text, id_text])
-        var out = List[UInt8]()
         var inner = List[List[UInt8]]()
         inner.append(self.codec.encode_text(r.table.name))
         inner.append(self.codec.encode_text(r.id))
-        var inner_bytes = self.codec.encode_array(inner)
-        out.append(UInt8(0xC0 | UInt8(CborTags.RECORD_ID)))
-        for b in inner_bytes:
-            out.append(b)
-        return out^
+        return self._tagged(CborTags.RECORD_ID, self.codec.encode_array(inner))
 
     def encode_uuid(self, u: Uuid) -> List[UInt8]:
-        # tag(9, string)
-        var out = List[UInt8]()
-        out.append(UInt8(0xC0 | UInt8(CborTags.UUID_STRING)))
-        var text = self.codec.encode_text(u.value)
-        for b in text:
-            out.append(b)
-        return out^
+        # tag(37, bytes[16]), the form the server sends and expects.
+        return self.codec.encode_tagged_bytes(CborTags.SPEC_UUID, u.to_bytes())
 
     def encode_datetime(self, d: DateTime) -> List[UInt8]:
         # tag(12, [seconds, nanos])
         var inner = List[List[UInt8]]()
         inner.append(self.codec.encode_int(d.seconds))
         inner.append(self.codec.encode_int(d.nanos))
-        var inner_bytes = self.codec.encode_array(inner)
-        var tag_byte = UInt8(0xC0 | UInt8(CborTags.CUSTOM_DATETIME))
-        var out = List[UInt8]()
-        out.append(tag_byte)
-        for b in inner_bytes:
-            out.append(b)
-        return out^
+        return self._tagged(CborTags.CUSTOM_DATETIME, self.codec.encode_array(inner))
 
     def encode_duration(self, d: Duration) -> List[UInt8]:
-        # tag(14, [seconds, nanos])
+        # tag(14, [seconds, nanos]). Trailing zero fields are dropped, as
+        # the server does: 0 -> [], whole seconds -> [seconds].
         var inner = List[List[UInt8]]()
-        inner.append(self.codec.encode_int(d.seconds))
-        inner.append(self.codec.encode_int(d.nanos))
-        var inner_bytes = self.codec.encode_array(inner)
-        var tag_byte = UInt8(0xC0 | UInt8(CborTags.DURATION_STRING))
-        var out = List[UInt8]()
-        out.append(tag_byte)
-        for b in inner_bytes:
-            out.append(b)
-        return out^
+        if d.seconds != 0 or d.nanos != 0:
+            inner.append(self.codec.encode_int(d.seconds))
+        if d.nanos != 0:
+            inner.append(self.codec.encode_int(d.nanos))
+        return self._tagged(CborTags.DURATION_COMPACT, self.codec.encode_array(inner))
 
     def encode_decimal(self, value: String) -> List[UInt8]:
         # tag(10, string)
+        return self.codec.encode_tagged_text(CborTags.DECIMAL_STRING, value)
+
+    def _tagged(self, tag: Int, inner: List[UInt8]) -> List[UInt8]:
         var out = List[UInt8]()
-        out.append(UInt8(0xC0 | UInt8(CborTags.DECIMAL_STRING)))
-        var text = self.codec.encode_text(value)
-        for b in text:
+        self.codec._encode_tag(tag, out)
+        for b in inner:
             out.append(b)
         return out^
 

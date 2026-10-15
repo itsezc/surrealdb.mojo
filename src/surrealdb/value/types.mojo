@@ -9,10 +9,54 @@ struct Table(Copyable, Movable):
 
 
 struct Uuid(Copyable, Movable):
+    """Canonical lowercase hyphenated form, e.g.
+    `550e8400-e29b-41d4-a716-446655440000`."""
+
     var value: String
 
     def __init__(out self, value: String):
         self.value = value
+
+    @staticmethod
+    def from_bytes(bytes: List[UInt8]) -> Uuid:
+        """Builds a Uuid from the 16 raw bytes carried by CBOR tag 37."""
+        if len(bytes) != 16:
+            raise Error("UUID must be 16 bytes, got " + String(len(bytes)))
+        var out = List[UInt8](capacity=36)
+        for i in range(16):
+            if i == 4 or i == 6 or i == 8 or i == 10:
+                out.append(UInt8(0x2D))  # '-'
+            out.append(_hex_digit(Int(bytes[i]) >> 4))
+            out.append(_hex_digit(Int(bytes[i]) & 0x0F))
+        return Uuid(String(unsafe_from_utf8=Span(out)))
+
+    def to_bytes(self) -> List[UInt8]:
+        """Parses the hyphenated (or bare 32-hex-digit) form into 16 bytes."""
+        var digits = List[Int]()
+        for b in self.value.as_bytes():
+            var c = Int(b)
+            if c == 0x2D:  # '-'
+                continue
+            if c >= 0x30 and c <= 0x39:
+                digits.append(c - 0x30)
+            elif c >= 0x61 and c <= 0x66:
+                digits.append(c - 0x61 + 10)
+            elif c >= 0x41 and c <= 0x46:
+                digits.append(c - 0x41 + 10)
+            else:
+                raise Error("invalid UUID: " + self.value)
+        if len(digits) != 32:
+            raise Error("invalid UUID: " + self.value)
+        var out = List[UInt8](capacity=16)
+        for i in range(16):
+            out.append(UInt8((digits[2 * i] << 4) | digits[2 * i + 1]))
+        return out^
+
+
+fn _hex_digit(n: Int) -> UInt8:
+    if n < 10:
+        return UInt8(0x30 + n)
+    return UInt8(0x61 + n - 10)
 
 
 struct Decimal(Copyable, Movable):
@@ -38,6 +82,54 @@ struct Duration(Copyable, Movable):
     def __init__(out self, seconds: Int, nanos: Int = 0):
         self.seconds = seconds
         self.nanos = nanos
+
+    @staticmethod
+    def parse(text: String) -> Duration:
+        """Parses SurrealQL duration text such as `1h30m` or `1s500ms`, the
+        form carried by CBOR tag 13."""
+        comptime NANOS = 1_000_000_000
+        var seconds = 0
+        var nanos = 0
+        var bytes = text.as_bytes()
+        var i = 0
+        var n = len(bytes)
+        if n == 0:
+            raise Error("invalid duration: empty string")
+        while i < n:
+            var start = i
+            var amount = 0
+            while i < n and Int(bytes[i]) >= 0x30 and Int(bytes[i]) <= 0x39:
+                amount = amount * 10 + (Int(bytes[i]) - 0x30)
+                i += 1
+            if i == start:
+                raise Error("invalid duration: " + text)
+            var unit_start = i
+            while i < n and not (Int(bytes[i]) >= 0x30 and Int(bytes[i]) <= 0x39):
+                i += 1
+            var unit = String(text[unit_start:i])
+            if unit == "ns":
+                nanos += amount
+            elif unit == "us" or unit == "µs":
+                nanos += amount * 1_000
+            elif unit == "ms":
+                nanos += amount * 1_000_000
+            elif unit == "s":
+                seconds += amount
+            elif unit == "m":
+                seconds += amount * 60
+            elif unit == "h":
+                seconds += amount * 3_600
+            elif unit == "d":
+                seconds += amount * 86_400
+            elif unit == "w":
+                seconds += amount * 604_800
+            elif unit == "y":
+                seconds += amount * 31_536_000
+            else:
+                raise Error("invalid duration unit '" + unit + "' in " + text)
+        seconds += nanos // NANOS
+        nanos = nanos % NANOS
+        return Duration(seconds, nanos)
 
 
 struct RecordId(Copyable, Movable):
