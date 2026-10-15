@@ -17,6 +17,7 @@ from ..query_builder import (
     render_target,
 )
 from ..rpc import FeatureFlag, RequestBuilder, parse_bindings_json
+from ..rpc.envelope import _check_plain_json
 from ..types import ClientOptions, ConnectOptions, QueryResultChunk, RpcRequest, RpcResponse
 from ..transport import ActiveEngine, EngineCapabilities, EngineType, HttpTransport, WebSocketTransport
 from ..transport.websocket import LiveNotificationRaw
@@ -456,6 +457,8 @@ struct AsyncSurrealClient(Copyable, Movable):
     ):
         """Sets `$name` for later queries. `value_cbor` is the value encoded
         in the client's wire format."""
+        if not self._s[].connected:
+            fail_connection("client is not connected")
         if self._is_http():
             var value: Value
             if self._s[].format == "json":
@@ -473,6 +476,9 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
     ):
         """Sets `$name` for later queries."""
+        if self._s[].format == "json":
+            # As for query variables: a typed value would change type.
+            _check_plain_json(value)
         self.set(name, self._s[].request_builder.value(value), session=session)
 
     def set_string(
@@ -504,6 +510,8 @@ struct AsyncSurrealClient(Copyable, Movable):
         name: String,
         session: Optional[String] = None,
     ):
+        if not self._s[].connected:
+            fail_connection("client is not connected")
         if self._is_http():
             _ = self._s[].http_vars.remove(name)
             return
