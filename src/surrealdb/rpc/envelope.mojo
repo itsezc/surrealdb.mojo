@@ -6,7 +6,7 @@ from ..cbor.value_codec import encode_value
 from ..errors import fail_serialization
 from ..json.codec import JsonCodec
 from ..json.value import decode_json_value, encode_json_value
-from ..value.value import Value
+from ..value.value import Value, ValueKind
 from .methods import RpcMethod
 
 
@@ -118,6 +118,8 @@ struct RequestBuilder(Copyable, Movable):
         """`vars` must be an object; each field is bound as `$field`."""
         if not vars.is_object():
             fail_serialization("query variables must be an object, got " + vars.kind)
+        if self._is_json():
+            _check_plain_json(vars)
         var params = List[List[UInt8]]()
         params.append(self._text(query))
         params.append(self.value(vars))
@@ -236,6 +238,23 @@ struct RequestBuilder(Copyable, Movable):
         var params = List[List[UInt8]]()
         params.append(self._text(query_id))
         return self.make(RpcMethod.KILL, params=params^, session=session)
+
+
+def _check_plain_json(v: Value):
+    """JSON has no type tags, so a duration, record id, UUID and so on would
+    reach the server as a string. Refuse rather than change the type."""
+    var kind = v.kind
+    if kind == ValueKind.ARRAY or kind == ValueKind.OBJECT:
+        for item in v.items():
+            _check_plain_json(item)
+    elif not (
+        kind == ValueKind.NONE or kind == ValueKind.NULL or kind == ValueKind.BOOL
+        or kind == ValueKind.INT or kind == ValueKind.FLOAT or kind == ValueKind.STRING
+    ):
+        fail_serialization(
+            "a " + kind + " variable can't be sent over JSON without becoming a"
+            " string; use the CBOR format (the default) to bind typed values"
+        )
 
 
 def parse_bindings_json(bindings_json: String) -> Value:
