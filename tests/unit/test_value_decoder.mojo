@@ -188,6 +188,12 @@ def test_duration_parse_units():
         _ = Duration.parse("99999999999999999999s")
     with assert_raises(contains="out of range"):
         _ = Duration.parse("9999999999999999y")
+    # A carry from sub-second parts is range-checked like any other.
+    with assert_raises(contains="out of range"):
+        _ = Duration.parse("9223372036854775807s999999999ns1ns")
+    var top = Duration.parse("9223372036854775806s999999999ns1ns")
+    assert_equal(top.seconds, Int.MAX)
+    assert_equal(top.nanos, 0)
 
 
 def test_tag_14_rejects_non_integers():
