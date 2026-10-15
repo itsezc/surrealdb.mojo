@@ -191,6 +191,22 @@ def test_implicit_construction():
     assert_equal(obj.keys()[3], "name")
 
 
+def test_object_equality_ignores_field_order():
+    var a = Value.object()
+    a.put("a", 1)
+    a.put("b", 2)
+    var b = Value.object()
+    b.put("b", 2)
+    b.put("a", 1)
+    assert_true(a == b)
+    b.put("a", 3)
+    assert_false(a == b)
+    var c = Value.object()
+    c.put("a", 1)
+    c.put("c", 2)
+    assert_false(a == c)
+
+
 def test_accessors_check_kind():
     var v = Value(String("x"))
     with assert_raises():

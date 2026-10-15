@@ -514,9 +514,17 @@ struct Value(Copyable, Movable, Sized, Stringable):
             or len(self._keys) != len(other._keys)
         ):
             return False
-        for i in range(len(self._keys)):
-            if self._keys[i] != other._keys[i]:
-                return False
+        if self.kind == ValueKind.OBJECT:
+            # Field order carries no meaning: match fields by name.
+            for i in range(len(self._keys)):
+                var found = False
+                for j in range(len(other._keys)):
+                    if other._keys[j] == self._keys[i]:
+                        found = self._items[i] == other._items[j]
+                        break
+                if not found:
+                    return False
+            return True
         for i in range(len(self._items)):
             if not (self._items[i] == other._items[i]):
                 return False

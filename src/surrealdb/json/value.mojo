@@ -143,6 +143,8 @@ struct _Parser:
             self.pos += 1
             if c == 0x22:
                 break
+            if c < 0x20:
+                raise Error("JSON: unescaped control character in string at offset " + String(self.pos - 1))
             if c != 0x5C:
                 out.append(UInt8(c))
                 continue
