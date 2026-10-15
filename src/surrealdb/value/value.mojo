@@ -666,18 +666,14 @@ fn _is_ident_byte(c: Int) -> Bool:
 
 fn escape_ident(name: String) -> String:
     """Renders `name` as a SurrealQL identifier: bare when it is made only of
-    ASCII letters, digits and `_` and is not all digits, otherwise in
-    backticks with `` ` `` and `\\` escaped."""
+    ASCII letters, digits and `_` and does not start with a digit, otherwise
+    in backticks with `` ` `` and `\\` escaped."""
     var bytes = name.as_bytes()
-    var simple = len(bytes) > 0
-    var all_digits = True
+    var simple = len(bytes) > 0 and (Int(bytes[0]) < 0x30 or Int(bytes[0]) > 0x39)
     for b in bytes:
-        var c = Int(b)
-        if not _is_ident_byte(c):
+        if not _is_ident_byte(Int(b)):
             simple = False
-        if c < 0x30 or c > 0x39:
-            all_digits = False
-    if simple and not all_digits:
+    if simple:
         return name
     var out = String("`")
     var start = 0

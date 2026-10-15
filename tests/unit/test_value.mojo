@@ -246,6 +246,8 @@ def test_escape_ident():
     assert_equal(escape_ident("a`b"), "`a\\`b`")
     assert_equal(escape_ident("c\\d"), "`c\\\\d`")
     assert_equal(escape_ident(""), "``")
+    assert_equal(escape_ident("10_product"), "`10_product`")
+    assert_equal(escape_ident("p10"), "p10")
     assert_equal(quote_string("a\\b"), "'a\\\\b'")
 
 
