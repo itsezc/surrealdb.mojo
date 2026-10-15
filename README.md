@@ -18,7 +18,8 @@ third-party Mojo dependencies; TLS goes through a thin OpenSSL FFI.
   null, booleans, integers, floats, decimals, strings, bytes, durations,
   datetimes, UUIDs, tables, record ids, ranges, files, geometries,
   arrays, sets and objects. Results decode into `Value`; query
-  variables and record data are sent as `Value`s.
+  variables and record data are sent as `Value`s. Futures (CBOR tag
+  15) are not decoded; SurrealDB 3.x and 4.0 don't send them.
 * Queries with bound variables, and `create`, `select`, `update`,
   `upsert`, `merge`, `patch`, `delete` and `insert`. Targets are escaped
   and record data is bound as a variable, never spliced into the query.
@@ -167,9 +168,10 @@ var qb = client.select_builder("person")
 var resp = client.query_select(qb)
 ```
 
-Targets and data are escaped, but `fields`, `where_clause` and
-`order_by` are inserted as written: never pass user input to them; use
-a query with bound variables instead.
+Targets and JSON data (`content`, `merge`, `patch`, `replace`,
+`values`) are escaped. `fields`, `where_clause`, `order_by`, `fetch`
+and both arguments of `set_field` are inserted as written: never pass
+user input to them; use a query with bound variables instead.
 
 ## WebSocket, sessions and live queries
 
@@ -288,8 +290,11 @@ ConnectionError(-1): tcp connect failed to localhost:8000
 RpcError(-1): There was a problem with the database: ... (code -32000)
 ```
 
-The `fail_*` helpers in `surrealdb.errors` raise errors of the same
-shape.
+Connection, RPC, authentication and unsupported-feature failures are
+raised this way, through the `fail_*` helpers in `surrealdb.errors`.
+Other errors are plain `Error`s without a kind: a `Value` accessor
+called on the wrong kind (`as_int()` on a string), and malformed JSON,
+CBOR or UUID input.
 
 ## Development
 
