@@ -57,9 +57,10 @@ package path, or build it into a `.mojopkg`:
 pixi run check     # produces build/surrealdb.mojopkg
 ```
 
-Mojo is published for Linux x86_64 and macOS arm64; on Windows, use
-WSL2. CI builds and runs the tests on `ubuntu-latest` and
-`macos-latest`.
+Mojo is published for Linux x86_64, Linux aarch64 and macOS arm64; on
+Windows, use WSL2. CI builds and runs the tests on Linux x86_64
+(`ubuntu-latest`) and macOS arm64 (`macos-latest`); Linux aarch64 is
+supported by the pixi environment but not tested in CI.
 
 ## Quickstart
 
