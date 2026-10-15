@@ -758,8 +758,13 @@ struct AsyncTransactionHandle(Copyable, Movable):
         return self.query(query, parse_bindings_json(bindings_json))
 
     def create(mut self, target: Value, content: Value) -> RpcResponse:
-        # Each buffered statement binds its data under its own name.
-        var name = "data_" + String(len(self.statements))
+        # Each buffered statement binds its data under its own name, one
+        # the caller hasn't already bound.
+        var n = len(self.statements)
+        var name = "data_" + String(n)
+        while self.vars.get(name):
+            n += 1
+            name = "data_" + String(n)
         var vars = Value.object()
         vars.put(name, content)
         return self.query("CREATE " + render_target(target) + " CONTENT $" + name + ";", vars)
