@@ -223,6 +223,10 @@ struct WebSocketTransport(Copyable, Movable):
         if found or not self.connected:
             return found^
         var deadline = perf_counter_ns() + UInt(max(timeout_ms, 0)) * 1_000_000
+        # Past the deadline the socket is read once more, without waiting,
+        # and no further: another live query's steady traffic would
+        # otherwise keep the socket readable and this loop running.
+        var last_read = False
         while True:
             # Frames already buffered first; they may hold several messages.
             var frame = self._take_buffered_frame()
@@ -239,8 +243,14 @@ struct WebSocketTransport(Copyable, Movable):
             var wait_ms = -1
             if timeout_ms >= 0:
                 var now = perf_counter_ns()
-                # Round up, so a wait never ends before the deadline.
-                wait_ms = 0 if now >= deadline else Int((deadline - now + 999_999) // 1_000_000)
+                if now >= deadline:
+                    if last_read:
+                        return None
+                    last_read = True
+                    wait_ms = 0
+                else:
+                    # Round up, so a wait never ends before the deadline.
+                    wait_ms = Int((deadline - now + 999_999) // 1_000_000)
             if not self._wait_readable(wait_ms):
                 return None
             self._read_more()

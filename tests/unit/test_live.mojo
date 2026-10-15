@@ -1,5 +1,6 @@
 from std.testing import TestSuite, assert_equal, assert_false, assert_raises, assert_true
 from std.collections import List, Optional
+from sys.ffi import external_call
 
 from surrealdb import (
     LiveAction,
@@ -10,6 +11,7 @@ from surrealdb import (
     encode_json_value,
     encode_value,
 )
+from surrealdb.transport._socket import tcp_close, tcp_write_all
 from surrealdb.transport.websocket import WebSocketTransport, _json_envelope_id
 
 
@@ -79,6 +81,34 @@ def test_notifications_are_queued_and_filtered():
     assert_equal(ws.next_notification(0).value().query_id, _QID)
     assert_false(ws.next_notification(0).__bool__())
 
+
+def test_a_timeout_ends_the_wait_while_other_notifications_stream_in():
+    """Waiting for one live query while another kept the socket readable
+    never returned: frames for the other query looped straight back into
+    another read, so the deadline was never checked."""
+    var fds = List[Int32](length=2, fill=0)
+    assert_equal(external_call["socketpair", Int32](Int32(1), Int32(1), Int32(0), fds.unsafe_ptr()), 0)
+    var other = "11111111-2222-4333-8444-555555555555"
+    var payload = encode_value(_notification(Value(Uuid(other))))
+    assert_true(len(payload) < 126)
+    var frames = List[UInt8]()
+    # Unmasked server frames; about 6 KB, so more than one 4 KB read
+    # but under the smallest default socket buffer.
+    while len(frames) < 6000:
+        frames.append(UInt8(0x82))
+        frames.append(UInt8(len(payload)))
+        frames.extend(payload.copy())
+    tcp_write_all(fds[1], Span(frames))
+    var ws = WebSocketTransport("ws://127.0.0.1:9/rpc")
+    ws.fd = fds[0]
+    ws.connected = True
+    assert_false(ws.next_notification(0, Optional(String(_QID))).__bool__())
+    # One read past the deadline, not a drain of everything on the socket.
+    assert_true(len(ws.pending_notifications) > 0)
+    assert_true(len(ws.pending_notifications) < len(frames) // (len(payload) + 2))
+    ws.connected = False
+    tcp_close(fds[0])
+    tcp_close(fds[1])
 
 
 def test_a_dropped_connection_is_not_silently_reopened():
