@@ -11,6 +11,7 @@ from surrealdb.query_builder import (
     parse_target,
     render_target,
 )
+from surrealdb.client.core import AsyncSurrealClient, AsyncTransactionHandle
 from surrealdb.value import Value, ValueKind
 
 
@@ -184,6 +185,19 @@ def test_parse_target():
         _ = parse_target("person:")
     with assert_raises():
         _ = parse_target("")
+
+
+def test_transaction_data_names_avoid_caller_bindings():
+    var txn = AsyncTransactionHandle(AsyncSurrealClient(), None, None)
+    var vars = Value.object()
+    vars.put("data_1", 7)
+    _ = txn.query("RETURN $data_1;", vars)
+    var data = Value.object()
+    data.put("n", 1)
+    _ = txn.create(Value.table("person"), data)
+    assert_equal(txn.statements[1], "CREATE person CONTENT $data_2;")
+    assert_equal(txn.vars["data_1"].as_int(), 7)
+    assert_equal(txn.vars["data_2"]["n"].as_int(), 1)
 
 
 def main():
