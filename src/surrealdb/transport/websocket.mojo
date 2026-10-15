@@ -22,6 +22,7 @@ from ._tls import (
     tls_read_some,
     tls_write_all,
 )
+from ._crypto import base64_encode
 from ._ws_frame import (
     OPCODE_BINARY,
     OPCODE_CLOSE,
@@ -29,8 +30,10 @@ from ._ws_frame import (
     OPCODE_PONG,
     OPCODE_TEXT,
     build_client_frame,
+    check_handshake_response,
     try_parse_frame,
 )
+from .._random import random_bytes
 from .engine_trait import EngineCapabilities
 
 
@@ -61,6 +64,8 @@ struct WebSocketTransport(Copyable, Movable):
     var connected: Bool
     var pending_notifications: List[LiveNotificationRaw]
     var receive_buffer: List[UInt8]
+    # Random bytes for frame masks, refilled from the OS as they run out.
+    var mask_pool: List[UInt8]
 
     def __init__(
         out self,
@@ -77,6 +82,7 @@ struct WebSocketTransport(Copyable, Movable):
         self.connected = False
         self.pending_notifications = List[LiveNotificationRaw]()
         self.receive_buffer = List[UInt8]()
+        self.mask_pool = List[UInt8]()
 
     # ----- engine API ----------------------------------------------------
 
@@ -153,7 +159,7 @@ struct WebSocketTransport(Copyable, Movable):
 
         var request_id = self._peek_request_id(payload)
 
-        var frame = build_client_frame(OPCODE_BINARY, payload)
+        var frame = build_client_frame(OPCODE_BINARY, payload, self._next_mask())
         self._raw_write(Span(frame))
 
         while True:
@@ -162,7 +168,7 @@ struct WebSocketTransport(Copyable, Movable):
             var body = got[1].copy()
 
             if opcode == OPCODE_PING:
-                var pong = build_client_frame(OPCODE_PONG, body.copy())
+                var pong = build_client_frame(OPCODE_PONG, body.copy(), self._next_mask())
                 self._raw_write(Span(pong))
                 continue
 
@@ -195,7 +201,7 @@ struct WebSocketTransport(Copyable, Movable):
     def close(mut self):
         if self.fd >= 0:
             try:
-                var close_frame = build_client_frame(OPCODE_CLOSE, List[UInt8]())
+                var close_frame = build_client_frame(OPCODE_CLOSE, List[UInt8](), self._next_mask())
                 self._raw_write(Span(close_frame))
             except:
                 pass
@@ -239,6 +245,14 @@ struct WebSocketTransport(Copyable, Movable):
 
     # ----- internals -----------------------------------------------------
 
+    def _next_mask(mut self) -> List[UInt8]:
+        if len(self.mask_pool) < 4:
+            self.mask_pool = random_bytes(1024)
+        var mask = List[UInt8](capacity=4)
+        for _ in range(4):
+            mask.append(self.mask_pool.pop())
+        return mask^
+
     def _raw_write(mut self, data: Span[UInt8]):
         @parameter
         if https_built():
@@ -255,16 +269,17 @@ struct WebSocketTransport(Copyable, Movable):
         return tcp_read_some(self.fd, buf, max_bytes)
 
     def _handshake(mut self, host: String, port: UInt16, path: String):
+        # A fresh random key per connection, checked against the server's
+        # Sec-WebSocket-Accept below (RFC 6455 section 4.1).
+        var key = base64_encode(Span(random_bytes(16)))
+        var protocol = String("json") if self.format == "json" else String("cbor")
         var req = String("GET ") + path + " HTTP/1.1\r\n"
         req += "Host: " + host + ":" + String(port) + "\r\n"
         req += "Upgrade: websocket\r\n"
         req += "Connection: Upgrade\r\n"
         req += "Sec-WebSocket-Version: 13\r\n"
-        req += "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-        if self.format == "json":
-            req += "Sec-WebSocket-Protocol: json\r\n"
-        else:
-            req += "Sec-WebSocket-Protocol: cbor\r\n"
+        req += "Sec-WebSocket-Key: " + key + "\r\n"
+        req += "Sec-WebSocket-Protocol: " + protocol + "\r\n"
         req += "\r\n"
         self._raw_write(Span(req.as_bytes()))
 
@@ -286,21 +301,13 @@ struct WebSocketTransport(Copyable, Movable):
                     header_end = i + 4
                     break
 
-        var status_eol = -1
-        for i in range(header_end):
-            if raw[i] == UInt8(0x0D):
-                status_eol = i
-                break
-        if status_eol < 0:
-            fail_connection("websocket handshake: malformed status line")
-        var status_line_bytes = List[UInt8](capacity=status_eol)
-        for i in range(status_eol):
-            status_line_bytes.append(raw[i])
-        var status_line = String(unsafe_from_utf8=Span(status_line_bytes))
-        if status_line.find("101") < 0:
-            fail_connection(
-                "websocket handshake failed: " + status_line
-            )
+        var head_bytes = List[UInt8](capacity=header_end)
+        for i in range(header_end - 4):
+            head_bytes.append(raw[i])
+        try:
+            check_handshake_response(String(unsafe_from_utf8=Span(head_bytes)), key, protocol)
+        except e:
+            fail_connection(String(e))
 
         for i in range(header_end, len(raw)):
             self.receive_buffer.append(raw[i])

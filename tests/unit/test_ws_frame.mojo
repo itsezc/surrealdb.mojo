@@ -1,12 +1,22 @@
-from std.testing import TestSuite, assert_equal, assert_true, assert_false
+from std.testing import TestSuite, assert_equal, assert_false, assert_raises, assert_true
 from std.collections import List
 
+from surrealdb.transport._crypto import base64_encode, sha1, websocket_accept
 from surrealdb.transport._ws_frame import (
     OPCODE_BINARY,
     OPCODE_TEXT,
     build_client_frame,
+    check_handshake_response,
     try_parse_frame,
 )
+from surrealdb.transport.websocket import WebSocketTransport
+
+
+fn _mask() -> List[UInt8]:
+    var m = List[UInt8]()
+    for b in [0x12, 0x34, 0x56, 0x78]:
+        m.append(UInt8(b))
+    return m^
 
 
 fn _bytes(s: String) -> List[UInt8]:
@@ -17,7 +27,7 @@ fn _bytes(s: String) -> List[UInt8]:
 
 
 def test_build_small_binary_frame():
-    var frame = build_client_frame(OPCODE_BINARY, _bytes("hi"))
+    var frame = build_client_frame(OPCODE_BINARY, _bytes("hi"), _mask())
     # FIN(1) + opcode(2) = 0x82
     assert_equal(frame[0], UInt8(0x82))
     # mask(1) + len(2) = 0x82 (0x80 | 2)
@@ -36,7 +46,7 @@ def test_build_medium_frame_uses_2byte_length():
     var payload = List[UInt8]()
     for _ in range(200):
         payload.append(UInt8(0xAA))
-    var frame = build_client_frame(OPCODE_BINARY, payload^)
+    var frame = build_client_frame(OPCODE_BINARY, payload^, _mask())
     assert_equal(frame[0], UInt8(0x82))
     # mask(1) + len_marker(126) = 0xFE
     assert_equal(frame[1], UInt8(0xFE))
@@ -77,7 +87,7 @@ def test_roundtrip_build_then_parse():
     # as a server-style unmasked frame (the parser handles both, but the
     # XOR-based parsing only un-masks when the mask bit is set).
     var payload = _bytes("hello world")
-    var frame = build_client_frame(OPCODE_TEXT, payload.copy())
+    var frame = build_client_frame(OPCODE_TEXT, payload.copy(), _mask())
     var parsed = try_parse_frame(frame)
     assert_true(parsed)
     var got = parsed.value().copy()
@@ -85,6 +95,89 @@ def test_roundtrip_build_then_parse():
     assert_equal(len(got.payload), len(payload))
     for i in range(len(payload)):
         assert_equal(got.payload[i], payload[i])
+
+
+def test_mask_must_be_4_bytes():
+    with assert_raises():
+        _ = build_client_frame(OPCODE_BINARY, _bytes("x"), List[UInt8]())
+
+
+def test_frame_masks_are_random():
+    """Every frame used the mask 12 34 56 78."""
+    var ws = WebSocketTransport("ws://127.0.0.1:9/rpc")
+    var a = ws._next_mask()
+    var b = ws._next_mask()
+    var c = ws._next_mask()
+    var same = True
+    for i in range(4):
+        if a[i] != b[i] or b[i] != c[i]:
+            same = False
+    assert_false(same)
+
+
+def _hex(b: List[UInt8]) -> String:
+    comptime digits = "0123456789abcdef"
+    var out = String("")
+    for x in b:
+        var n = Int(x)
+        out += String(digits[n >> 4 : (n >> 4) + 1]) + String(digits[n & 15 : (n & 15) + 1])
+    return out^
+
+
+def test_sha1_vectors():
+    assert_equal(_hex(sha1(_bytes(""))), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+    assert_equal(_hex(sha1(_bytes("abc"))), "a9993e364706816aba3e25717850c26c9cd0d89d")
+    # Two blocks.
+    assert_equal(
+        _hex(sha1(_bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))),
+        "84983e441c3bd26ebaae4aa1f95129e5e54670f1",
+    )
+
+
+def test_base64():
+    assert_equal(base64_encode(_bytes("")), "")
+    assert_equal(base64_encode(_bytes("f")), "Zg==")
+    assert_equal(base64_encode(_bytes("fo")), "Zm8=")
+    assert_equal(base64_encode(_bytes("foo")), "Zm9v")
+    assert_equal(base64_encode(_bytes("foobar")), "Zm9vYmFy")
+
+
+def test_websocket_accept_rfc_example():
+    # RFC 6455 section 1.3
+    assert_equal(websocket_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+
+comptime _KEY = "dGhlIHNhbXBsZSBub25jZQ=="
+
+
+def _response(accept: String, protocol: String = "cbor", status: String = "101 Switching Protocols") -> String:
+    var head = "HTTP/1.1 " + status + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+    head += "sec-websocket-accept: " + accept + "\r\n"
+    if len(protocol) > 0:
+        head += "Sec-WebSocket-Protocol: " + protocol + "\r\n"
+    return head^
+
+
+def test_handshake_accepts_valid_response():
+    check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), _KEY, "cbor")
+    check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol=""), _KEY, "cbor")
+
+
+def test_handshake_rejects_bad_responses():
+    with assert_raises(contains="Sec-WebSocket-Accept"):
+        check_handshake_response(_response("AAAAAAAAAAAAAAAAAAAAAAAAAAA="), _KEY, "cbor")
+    with assert_raises(contains="handshake failed"):
+        check_handshake_response(
+            _response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", status="200 OK 101"), _KEY, "cbor"
+        )
+    with assert_raises(contains="subprotocol"):
+        check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol="json"), _KEY, "cbor")
+    with assert_raises(contains="Upgrade"):
+        check_handshake_response(
+            "HTTP/1.1 101 Switching Protocols\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+            _KEY,
+            "cbor",
+        )
 
 
 def main():
