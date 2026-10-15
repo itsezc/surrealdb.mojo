@@ -666,6 +666,22 @@ struct Value(Copyable, Movable, Sized, Stringable):
 # ----- SurrealQL text helpers ---------------------------------------------
 
 
+# Words the SurrealQL parser may read as keywords where an identifier is
+# expected; quoted like the server's own formatter does
+# (surrealdb/common/src/keywords.rs).
+comptime _RESERVED = (
+    "|ALTER|BEGIN|BREAK|CANCEL|COMMIT|CONTINUE|CREATE|DEFINE|DELETE|FOR|IF"
+    "|INFO|INSERT|KILL|LIVE|OPTION|REBUILD|RETURN|RELATE|REMOVE|SELECT|LET"
+    "|SHOW|SLEEP|THROW|UPDATE|UPSERT|USE|DIFF|RAND|NONE|NULL|AFTER|BEFORE"
+    "|VALUE|BY|ALL|TRUE|FALSE|WHERE|TABLE|TB|SEQUENCE|FUNCTION|"
+)
+
+
+fn _is_reserved(name: String) -> Bool:
+    # Only called for names of letters, digits and `_`, so `|` can't occur.
+    return String(_RESERVED).find("|" + name.upper() + "|") >= 0
+
+
 fn _is_ident_byte(c: Int) -> Bool:
     return (
         (c >= 0x30 and c <= 0x39)
@@ -684,7 +700,7 @@ fn escape_ident(name: String) -> String:
     for b in bytes:
         if not _is_ident_byte(Int(b)):
             simple = False
-    if simple:
+    if simple and not _is_reserved(name):
         return name
     var out = String("`")
     var start = 0

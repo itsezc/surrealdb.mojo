@@ -263,6 +263,9 @@ def test_escape_ident():
     assert_equal(escape_ident(""), "``")
     assert_equal(escape_ident("10_product"), "`10_product`")
     assert_equal(escape_ident("p10"), "p10")
+    assert_equal(escape_ident("select"), "`select`")
+    assert_equal(escape_ident("Table"), "`Table`")
+    assert_equal(escape_ident("selected"), "selected")
     assert_equal(quote_string("a\\b"), "'a\\\\b'")
 
 
