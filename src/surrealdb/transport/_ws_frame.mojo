@@ -130,10 +130,11 @@ def check_handshake_response(head: String, key: String, protocol: String):
         var value = String(String(line[colon + 1 : len(line)]).strip())
         if name == "sec-websocket-accept":
             accept = value
+        # Repeated list fields combine into one list (RFC 9110 section 5.2).
         elif name == "upgrade":
-            upgrade = value.lower()
+            upgrade += "," + value.lower()
         elif name == "connection":
-            connection = value.lower()
+            connection += "," + value.lower()
         elif name == "sec-websocket-protocol":
             chosen = value
 

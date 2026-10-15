@@ -193,6 +193,14 @@ def test_handshake_rejects_bad_responses():
         _KEY,
         "cbor",
     )
+    # Repeated field lines are one combined list.
+    check_handshake_response(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nUpgrade: h2c\r\n"
+        + "Connection: Upgrade\r\nConnection: keep-alive\r\n"
+        + "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+        _KEY,
+        "cbor",
+    )
     with assert_raises(contains="Upgrade"):
         check_handshake_response(
             "HTTP/1.1 101 Switching Protocols\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
