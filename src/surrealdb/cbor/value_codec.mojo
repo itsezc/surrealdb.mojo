@@ -60,10 +60,13 @@ struct _Reader:
         var v = 0
         for _ in range(count):
             v = (v << 8) | self._byte()
+        if v < 0:
+            # Above Int.MAX: no length or integer this SDK can hold.
+            raise Error("CBOR: value out of range")
         return v
 
     def _take(mut self, n: Int) -> List[UInt8]:
-        if n < 0 or self.pos + n > len(self.data):
+        if n < 0 or n > len(self.data) - self.pos:
             raise Error("CBOR: unexpected end of input")
         var out = List[UInt8](capacity=n)
         for i in range(self.pos, self.pos + n):
@@ -101,6 +104,10 @@ struct _Reader:
         if major == 3:
             return Value.string(_utf8(self._take(arg)))
         if major == 4:
+            # Every item takes at least one byte, so a count beyond the
+            # remaining input is malformed; don't allocate for it.
+            if arg > len(self.data) - self.pos:
+                raise Error("CBOR: unexpected end of input")
             var items = List[Value](capacity=arg)
             for _ in range(arg):
                 items.append(self.read())
