@@ -241,6 +241,15 @@ def test_render_surrealql():
     one.append(Value(1))
     assert_equal(Value.set(one).to_string(), "{1,}")
     assert_equal(Value.set().to_string(), "{,}")
+    # Sets hold each value once.
+    var twice = List[Value]()
+    twice.append(Value(1))
+    twice.append(Value(1))
+    var set = Value.set(twice)
+    assert_equal(len(set), 1)
+    set.append(Value(1))
+    set.append(Value(2))
+    assert_equal(len(set), 2)
     var obj = Value.object()
     obj.put("a b", 1)
     assert_equal(obj.to_string(), "{ 'a b': 1 }")
@@ -254,6 +263,9 @@ def test_escape_ident():
     assert_equal(escape_ident(""), "``")
     assert_equal(escape_ident("10_product"), "`10_product`")
     assert_equal(escape_ident("p10"), "p10")
+    assert_equal(escape_ident("select"), "`select`")
+    assert_equal(escape_ident("Table"), "`Table`")
+    assert_equal(escape_ident("selected"), "selected")
     assert_equal(quote_string("a\\b"), "'a\\\\b'")
 
 
@@ -268,6 +280,12 @@ def test_datetime_text():
     # Separators are checked, not skipped.
     with assert_raises():
         _ = parse_datetime("2024x02x29x12x00x00Z")
+    # Out-of-range fields are rejected, not normalised.
+    for bad in ["2024-02-30T00:00:00Z", "2023-02-29T00:00:00Z", "2024-13-01T00:00:00Z",
+                "2024-01-01T24:00:00Z", "2024-01-01T00:61:00Z", "2024-01-01T00:00:00+24:00"]:
+        with assert_raises():
+            _ = parse_datetime(bad)
+    assert_equal(parse_datetime("2024-02-29T23:59:59-23:59").nanos, 0)
     with assert_raises():
         _ = parse_datetime("2024-02-29T12:00:00+01x00")
 
