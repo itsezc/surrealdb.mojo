@@ -12,7 +12,7 @@ from ..query_builder import (
     UpdateBuilder,
     UpsertBuilder,
 )
-from ..rpc import FeatureFlag, RequestBuilder
+from ..rpc import FeatureFlag, RequestBuilder, parse_bindings_json
 from ..types import ClientOptions, ConnectOptions, QueryResultChunk, RpcRequest, RpcResponse
 from ..transport import ActiveEngine, EngineCapabilities, EngineType, HttpTransport, WebSocketTransport
 from ..transport.websocket import LiveNotificationRaw
@@ -124,10 +124,23 @@ struct AsyncSurrealClient(Copyable, Movable):
     def query(
         mut self,
         query: String,
+        vars: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        """Runs `query` with each field of the object `vars` bound as
+        `$field`. Prefer this to building SurrealQL from strings."""
+        var req = self.request_builder.query(query, vars, session=session, txn=txn)
+        return self._send(req)
+
+    def query(
+        mut self,
+        query: String,
         bindings_json: String = "{}",
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
+        """As above, with the bindings given as a JSON object."""
         var req = self.request_builder.query(query, bindings_json, session=session, txn=txn)
         return self._send(req)
 
@@ -435,16 +448,20 @@ struct AsyncSurrealClient(Copyable, Movable):
         mut self,
         statements: List[String],
         session: Optional[String] = None,
+        vars: Optional[Value] = None,
     ) -> RpcResponse:
         """Wraps `statements` in `BEGIN TRANSACTION;` ... `COMMIT TRANSACTION;`
-        and sends as one query. Atomic regardless of transport."""
+        and sends as one query, with `vars` bound. Atomic regardless of
+        transport."""
         var sql = String("BEGIN TRANSACTION;")
         for i in range(len(statements)):
             sql += " " + statements[i]
             if not statements[i].endswith(";"):
                 sql += ";"
         sql += " COMMIT TRANSACTION;"
-        return self.query(sql, session=session)
+        if vars:
+            return self.query(sql, vars.value(), session=session)
+        return self.query(sql, Value.object(), session=session)
 
     # --- API ---
 
@@ -541,6 +558,9 @@ struct AsyncSessionHandle(Copyable, Movable):
     def use(mut self, namespace: String, database: String):
         self.client.use(namespace, database, session=self.session_id)
 
+    def query(mut self, query: String, vars: Value) -> RpcResponse:
+        return self.client.query(query, vars, session=self.session_id)
+
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
         return self.client.query(query, bindings_json, session=self.session_id)
 
@@ -575,6 +595,8 @@ struct AsyncTransactionHandle(Copyable, Movable):
     var client: AsyncSurrealClient
     var session_id: Optional[String]
     var statements: List[String]
+    # Bindings of every buffered statement, sent together on commit().
+    var vars: Value
     var txn_id: Optional[String]  # kept for backwards-compatible field access
 
     def __init__(
@@ -586,14 +608,30 @@ struct AsyncTransactionHandle(Copyable, Movable):
         self.client = client^
         self.session_id = session_id
         self.statements = List[String]()
+        self.vars = Value.object()
         self.txn_id = txn_id
 
-    def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
+    def query(mut self, query: String, vars: Value) -> RpcResponse:
         # Buffer for the upcoming COMMIT. The returned response is a
         # synthetic "queued" placeholder; the real per-statement results
-        # land in `commit()`'s response.
+        # land in `commit()`'s response. All statements share one set of
+        # bindings, so a name bound twice must have the same value.
+        if not vars.is_object():
+            raise Error("query variables must be an object, got " + vars.kind)
+        var keys = vars.keys()
+        for key in keys:
+            var existing = self.vars.get(key)
+            if existing and existing.value() != vars[key]:
+                raise Error(
+                    "$" + key + " is bound to two different values in one transaction"
+                )
+        for key in keys:
+            self.vars.put(key, vars[key])
         self.statements.append(query)
         return RpcResponse(result=Optional(String("queued")))
+
+    def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
+        return self.query(query, parse_bindings_json(bindings_json))
 
     def create(mut self, thing: String, content_json: String) -> RpcResponse:
         self.statements.append("CREATE " + thing + " CONTENT " + content_json + ";")
@@ -605,12 +643,15 @@ struct AsyncTransactionHandle(Copyable, Movable):
 
     def commit(mut self) -> RpcResponse:
         var stmts = self.statements.copy()
+        var vars = self.vars.copy()
         self.statements = List[String]()
-        return self.client.transaction_multi(stmts^, session=self.session_id)
+        self.vars = Value.object()
+        return self.client.transaction_multi(stmts^, session=self.session_id, vars=Optional(vars^))
 
     def cancel(mut self):
         # Nothing was sent; drop the buffered work.
         self.statements = List[String]()
+        self.vars = Value.object()
 
 
 struct SurrealClient(Copyable, Movable):
@@ -631,6 +672,9 @@ struct SurrealClient(Copyable, Movable):
 
     def use(mut self, namespace: String, database: String):
         self.inner.use(namespace, database)
+
+    def query(mut self, query: String, vars: Value) -> RpcResponse:
+        return self.inner.query(query, vars)
 
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
         return self.inner.query(query, bindings_json)
@@ -704,6 +748,9 @@ struct SessionHandle(Copyable, Movable):
     def use(mut self, namespace: String, database: String):
         self.inner.use(namespace, database)
 
+    def query(mut self, query: String, vars: Value) -> RpcResponse:
+        return self.inner.query(query, vars)
+
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
         return self.inner.query(query, bindings_json)
 
@@ -725,6 +772,9 @@ struct TransactionHandle(Copyable, Movable):
 
     def __init__(out self, var inner: AsyncTransactionHandle):
         self.inner = inner^
+
+    def query(mut self, query: String, vars: Value) -> RpcResponse:
+        return self.inner.query(query, vars)
 
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
         return self.inner.query(query, bindings_json)

@@ -326,5 +326,71 @@ def test_query_error_statement_raises():
     assert_true(raised)
 
 
+# ---------- Bindings ----------
+
+
+def _vars() -> Value:
+    var vars = Value.object()
+    vars.put("name", String("O'Reilly; DROP TABLE person; --"))
+    vars.put("n", 41)
+    vars.put("d", Duration(90, 0))
+    return vars^
+
+
+def _check_bindings(mut client: AsyncSurrealClient):
+    var resp = client.query("RETURN [$name, $n + 1, $d];", _vars())
+    var out = resp.take(0)
+    assert_true(out[0].as_string() == "O'Reilly; DROP TABLE person; --")
+    assert_true(out[1].as_int() == 42)
+    assert_true(out[2].as_duration().seconds == 90)
+    # Bindings given as JSON text are sent as an object too.
+    var legacy = client.query("RETURN $x * 2;", '{"x": 21}')
+    assert_true(legacy.take(0).as_int() == 42)
+
+
+def test_ws_query_bindings():
+    var client = _ws_client_root()
+    _check_bindings(client)
+
+
+def test_http_query_bindings():
+    var client = _http_client_root()
+    _check_bindings(client)
+
+
+def test_http_query_bindings_json_format():
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        _http_url(),
+        ConnectOptions(
+            namespace=Optional(String("test")),
+            database=Optional(String("test")),
+            access_token=Optional(String("Basic cm9vdDpyb290")),
+            format=RpcFormat.JSON,
+        ),
+    )
+    var vars = Value.object()
+    vars.put("x", 21)
+    vars.put("s", String("a\"b"))
+    var out = client.query("RETURN [$x * 2, $s];", vars).take(0)
+    assert_true(out[0].as_int() == 42)
+    assert_true(out[1].as_string() == "a\"b")
+
+
+def test_ws_transaction_bindings():
+    var client = _ws_client_root()
+    _ = client.query("REMOVE TABLE gadget;")
+    var txn = client.begin_transaction()
+    var a = Value.object()
+    a.put("ga", String("first"))
+    var b = Value.object()
+    b.put("gb", String("second"))
+    _ = txn.query("CREATE gadget:a SET label = $ga;", a)
+    _ = txn.query("CREATE gadget:b SET label = $gb;", b)
+    assert_true(txn.commit().is_ok())
+    var rows = client.query("SELECT VALUE label FROM gadget ORDER BY label;").take(0)
+    assert_true(len(rows) == 2 and rows[0].as_string() == "first")
+
+
 def main():
     TestSuite.discover_tests[__functions_in_module()]().run()

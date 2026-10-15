@@ -344,7 +344,6 @@ struct CborCodec(Copyable, Movable):
     def _item_end(self, payload: List[UInt8], at: Int) -> Int:
         var head = self._read_head(payload, at)
         var major = head[0]
-        var ai = head[1]
         var value = head[2]
         var cursor = head[3]
         if major < 0:

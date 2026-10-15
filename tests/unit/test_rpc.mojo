@@ -1,8 +1,9 @@
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from std.collections import List, Optional
 
 from surrealdb.rpc import RequestBuilder
-from surrealdb.cbor import CborCodec
+from surrealdb.cbor import CborCodec, decode_value
+from surrealdb.value import Value, ValueKind
 
 
 def test_request_ids_increment():
@@ -70,6 +71,51 @@ def test_live_query_shape():
     assert_true(req.has_params)
     # params = [table, diff_flag]
     assert_equal(len(req.params), 2)
+
+
+def test_query_vars_are_encoded_as_a_cbor_map():
+    """Bindings used to be sent as CBOR text, which the server rejects with
+    "Expected vars to be object"."""
+    var builder = RequestBuilder()
+    var vars = Value.object()
+    vars.put("name", String("Tobie"))
+    vars.put("age", 30)
+    var req = builder.query("RETURN $name;", vars)
+    assert_equal(len(req.params), 2)
+    var decoded = decode_value(req.params[1])
+    assert_equal(decoded.kind, ValueKind.OBJECT)
+    assert_equal(decoded["name"].as_string(), "Tobie")
+    assert_equal(decoded["age"].as_int(), 30)
+
+
+def test_query_json_bindings_are_encoded_as_a_cbor_map():
+    var builder = RequestBuilder()
+    var req = builder.query("RETURN $x;", '{"x": 5, "s": "it\'s"}')
+    var decoded = decode_value(req.params[1])
+    assert_equal(decoded["x"].as_int(), 5)
+    assert_equal(decoded["s"].as_string(), "it's")
+    # The default is an empty object, not text.
+    var empty = decode_value(builder.query("RETURN 1;").params[1])
+    assert_equal(empty.kind, ValueKind.OBJECT)
+    assert_equal(len(empty), 0)
+
+
+def test_query_json_format_bindings():
+    var builder = RequestBuilder(format="json")
+    var vars = Value.object()
+    vars.put("x", 5)
+    var req = builder.query("RETURN $x;", vars)
+    assert_equal(String(unsafe_from_utf8=Span(req.params[1])), '{"x":5}')
+
+
+def test_query_rejects_bad_bindings():
+    var builder = RequestBuilder()
+    with assert_raises(contains="not valid JSON"):
+        _ = builder.query("RETURN $x;", "{x: 5")
+    with assert_raises(contains="must be a JSON object"):
+        _ = builder.query("RETURN $x;", "[1]")
+    with assert_raises(contains="must be an object"):
+        _ = builder.query("RETURN $x;", Value.array())
 
 
 def main():
