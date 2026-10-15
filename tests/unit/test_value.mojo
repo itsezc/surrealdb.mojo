@@ -107,6 +107,12 @@ def test_decode_rejects_malformed():
         _ = decode_value(_hex("d903e801"))  # unknown tag 1000
     with assert_raises():
         _ = decode_value(_hex("a10101"))  # non-string object key
+    with assert_raises():
+        _ = decode_value(_hex("9b 7fffffffffffffff"))  # huge array count
+    with assert_raises():
+        _ = decode_value(_hex("5b 7fffffffffffffff 00"))  # huge byte length
+    with assert_raises():
+        _ = decode_value(_hex("1b ffffffffffffffff"))  # beyond Int.MAX
 
 
 # ----- round trips --------------------------------------------------------
