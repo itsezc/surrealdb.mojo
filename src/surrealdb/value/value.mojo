@@ -78,7 +78,7 @@ struct Value(Copyable, Movable, Sized, Stringable):
     # object keys, parallel to _items
     var _keys: List[String]
 
-    def __init__(out self):
+    fn __init__(out self):
         """The NONE value."""
         self.kind = ValueKind.NONE
         self._bool = False
@@ -92,76 +92,76 @@ struct Value(Copyable, Movable, Sized, Stringable):
         self._keys = List[String]()
 
     @implicit
-    def __init__(out self, b: Bool):
+    fn __init__(out self, b: Bool):
         self = Value.boolean(b)
 
     @implicit
-    def __init__(out self, n: Int):
+    fn __init__(out self, n: Int):
         self = Value.integer(n)
 
     @implicit
-    def __init__(out self, f: Float64):
+    fn __init__(out self, f: Float64):
         self = Value.float(f)
 
     @implicit
-    def __init__(out self, s: String):
+    fn __init__(out self, s: String):
         self = Value.string(s)
 
     @implicit
-    def __init__(out self, d: Duration):
+    fn __init__(out self, d: Duration):
         self = Value.duration(d)
 
     @implicit
-    def __init__(out self, d: DateTime):
+    fn __init__(out self, d: DateTime):
         self = Value.datetime(d)
 
     @implicit
-    def __init__(out self, u: Uuid):
+    fn __init__(out self, u: Uuid):
         self = Value.uuid(u)
 
     @implicit
-    def __init__(out self, r: RecordId):
+    fn __init__(out self, r: RecordId):
         self = Value.record_id(r.table.name, Value.string(r.id))
 
     @implicit
-    def __init__(out self, t: Table):
+    fn __init__(out self, t: Table):
         self = Value.table(t.name)
 
     # ----- constructors -------------------------------------------------
 
     @staticmethod
-    def none() -> Value:
+    fn none() -> Value:
         return Value()
 
     @staticmethod
-    def null() -> Value:
+    fn null() -> Value:
         var v = Value()
         v.kind = ValueKind.NULL
         return v^
 
     @staticmethod
-    def boolean(b: Bool) -> Value:
+    fn boolean(b: Bool) -> Value:
         var v = Value()
         v.kind = ValueKind.BOOL
         v._bool = b
         return v^
 
     @staticmethod
-    def integer(n: Int) -> Value:
+    fn integer(n: Int) -> Value:
         var v = Value()
         v.kind = ValueKind.INT
         v._int = n
         return v^
 
     @staticmethod
-    def float(f: Float64) -> Value:
+    fn float(f: Float64) -> Value:
         var v = Value()
         v.kind = ValueKind.FLOAT
         v._float = f
         return v^
 
     @staticmethod
-    def decimal(text: String) -> Value:
+    fn decimal(text: String) -> Value:
         """A decimal, kept as its exact text, e.g. `"1.25"`."""
         var v = Value()
         v.kind = ValueKind.DECIMAL
@@ -169,21 +169,21 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return v^
 
     @staticmethod
-    def string(s: String) -> Value:
+    fn string(s: String) -> Value:
         var v = Value()
         v.kind = ValueKind.STRING
         v._str = s
         return v^
 
     @staticmethod
-    def bytes(b: List[UInt8]) -> Value:
+    fn bytes(b: List[UInt8]) -> Value:
         var v = Value()
         v.kind = ValueKind.BYTES
         v._bytes = b.copy()
         return v^
 
     @staticmethod
-    def duration(d: Duration) -> Value:
+    fn duration(d: Duration) -> Value:
         var v = Value()
         v.kind = ValueKind.DURATION
         v._int = d.seconds
@@ -191,7 +191,7 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return v^
 
     @staticmethod
-    def datetime(d: DateTime) -> Value:
+    fn datetime(d: DateTime) -> Value:
         var v = Value()
         v.kind = ValueKind.DATETIME
         v._int = d.seconds
@@ -199,35 +199,35 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return v^
 
     @staticmethod
-    def uuid(u: Uuid) -> Value:
+    fn uuid(u: Uuid) -> Value:
         var v = Value()
         v.kind = ValueKind.UUID
         v._str = u.value
         return v^
 
     @staticmethod
-    def array(items: List[Value] = List[Value]()) -> Value:
+    fn array(items: List[Value] = List[Value]()) -> Value:
         var v = Value()
         v.kind = ValueKind.ARRAY
         v._items = items.copy()
         return v^
 
     @staticmethod
-    def set(items: List[Value] = List[Value]()) -> Value:
+    fn set(items: List[Value] = List[Value]()) -> Value:
         var v = Value()
         v.kind = ValueKind.SET
         v._items = items.copy()
         return v^
 
     @staticmethod
-    def object() -> Value:
+    fn object() -> Value:
         """An empty object; add fields with `put`."""
         var v = Value()
         v.kind = ValueKind.OBJECT
         return v^
 
     @staticmethod
-    def record_id(table: String, key: Value) -> Value:
+    fn record_id(table: String, key: Value) -> Value:
         """A record id. `key` is a string, int, uuid, array, object or range."""
         var v = Value()
         v.kind = ValueKind.RECORD_ID
@@ -236,14 +236,14 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return v^
 
     @staticmethod
-    def table(name: String) -> Value:
+    fn table(name: String) -> Value:
         var v = Value()
         v.kind = ValueKind.TABLE
         v._str = name
         return v^
 
     @staticmethod
-    def file(bucket: String, key: String) -> Value:
+    fn file(bucket: String, key: String) -> Value:
         var v = Value()
         v.kind = ValueKind.FILE
         v._str = bucket
@@ -251,7 +251,7 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return v^
 
     @staticmethod
-    def range(
+    fn range(
         begin: Value,
         begin_bound: Int,
         end: Value,
@@ -268,7 +268,7 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return v^
 
     @staticmethod
-    def point(x: Float64, y: Float64) -> Value:
+    fn point(x: Float64, y: Float64) -> Value:
         """A geometry point (longitude, latitude)."""
         var v = Value()
         v.kind = ValueKind.GEOMETRY
@@ -278,7 +278,7 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return v^
 
     @staticmethod
-    def geometry(geometry_type: String, children: List[Value]) -> Value:
+    fn geometry(geometry_type: String, children: List[Value]) -> Value:
         """A non-point geometry. `children` are the points of a line or
         multipoint, the lines of a polygon or multiline, the polygons of a
         multipolygon, or the geometries of a collection."""

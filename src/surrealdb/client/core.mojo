@@ -571,16 +571,31 @@ struct AsyncSurrealClient(Copyable, Movable):
     def api(
         mut self,
         path: String,
-        method: String = "GET",
+        method: String = "get",
+        body: Value = Value.none(),
+        headers: Value = Value.object(),
+        query: Value = Value.object(),
         session: Optional[String] = None,
         txn: Optional[String] = None,
-    ) -> RpcResponse:
-        if not self.capabilities().api_rpc:
-            fail_unsupported_feature("api RPC is not supported by this engine")
-        var params = List[List[UInt8]]()
-        params.append(self.cbor.encode_text(path))
-        params.append(self.cbor.encode_text(method))
-        return self._send(self.request_builder.make("api", params=params^, session=session, txn=txn))
+    ) -> Value:
+        """Calls a `DEFINE API` endpoint. The server has no `api` RPC, so this
+        compiles to `api::invoke($path, $request)`, as the JS SDK does.
+
+        Returns the response object, `{ status, headers, body, request_id }`.
+        A path with no matching endpoint answers with status 404 rather than
+        raising."""
+        var request = Value.object()
+        request.put("method", method.lower())
+        if not body.is_none():
+            request.put("body", body)
+        request.put("headers", headers)
+        request.put("query", query)
+        var vars = Value.object()
+        vars.put("path", path)
+        vars.put("request", request^)
+        return self.query(
+            "RETURN api::invoke($path, $request);", vars, session=session, txn=txn
+        ).take(0)
 
     # --- Internal ---
 
@@ -848,6 +863,16 @@ struct SurrealClient(Copyable, Movable):
 
     def invalidate(mut self):
         self.inner.invalidate()
+
+    def api(
+        mut self,
+        path: String,
+        method: String = "get",
+        body: Value = Value.none(),
+        headers: Value = Value.object(),
+        query: Value = Value.object(),
+    ) -> Value:
+        return self.inner.api(path, method, body, headers, query)
 
     def begin_transaction(mut self) -> TransactionHandle:
         return TransactionHandle(self.inner.begin_transaction())

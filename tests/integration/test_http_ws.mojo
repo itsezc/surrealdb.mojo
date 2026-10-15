@@ -477,5 +477,38 @@ def test_ws_insert_relation():
     assert_true(out[0]["in"].as_record_id().to_string() == "person:a")
 
 
+# ---------- api() ----------
+
+
+def _check_api(mut client: AsyncSurrealClient):
+    _ = client.query(
+        "DEFINE API OVERWRITE '/echo/:name' FOR get, post THEN {"
+        " RETURN { status: 201, headers: { 'x-test': 'yes' },"
+        " body: { name: $request.params.name, got: $request.body, q: $request.query } }; };"
+    ).take(0)
+    var body = Value.object()
+    body.put("a", 1)
+    var query = Value.object()
+    query.put("k", String("v"))
+    var res = client.api("/echo/tobie", method="POST", body=body, query=query)
+    assert_true(res["status"].as_int() == 201)
+    assert_true(res["headers"]["x-test"].as_string() == "yes")
+    assert_true(res["body"]["name"].as_string() == "tobie")
+    assert_true(res["body"]["got"]["a"].as_int() == 1)
+    assert_true(res["body"]["q"]["k"].as_string() == "v")
+    # No matching endpoint is a 404 response, not an error.
+    assert_true(client.api("/missing")["status"].as_int() == 404)
+
+
+def test_ws_api_invoke():
+    var client = _ws_client_root()
+    _check_api(client)
+
+
+def test_http_api_invoke():
+    var client = _http_client_root()
+    _check_api(client)
+
+
 def main():
     TestSuite.discover_tests[__functions_in_module()]().run()
