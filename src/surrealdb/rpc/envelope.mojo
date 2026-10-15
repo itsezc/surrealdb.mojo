@@ -6,6 +6,7 @@ from ..cbor.value_codec import encode_value
 from ..errors import fail_serialization
 from ..json.codec import JsonCodec
 from ..json.value import decode_json_value, encode_json_value
+from ..value.types import Uuid
 from ..value.value import Value
 from .methods import RpcMethod
 
@@ -221,11 +222,12 @@ struct RequestBuilder(Copyable, Movable):
     def live_query(
         mut self,
         table: String,
+        diff: Bool = False,
         session: Optional[String] = None,
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self._text(table))
-        params.append(self._bool(False))
+        params.append(self._bool(diff))
         return self.make(RpcMethod.LIVE, params=params^, session=session)
 
     def kill_query(
@@ -233,8 +235,9 @@ struct RequestBuilder(Copyable, Movable):
         query_id: String,
         session: Optional[String] = None,
     ) -> RpcRequest:
+        # The server expects the UUID the live query returned, not text.
         var params = List[List[UInt8]]()
-        params.append(self._text(query_id))
+        params.append(self.value(Value(Uuid(query_id))))
         return self.make(RpcMethod.KILL, params=params^, session=session)
 
 

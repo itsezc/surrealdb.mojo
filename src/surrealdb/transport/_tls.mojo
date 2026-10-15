@@ -112,6 +112,14 @@ def tls_write_all(ssl: Int, data: Span[UInt8]):
             total += Int(sent)
 
 
+fn tls_pending(ssl: Int) -> Int:
+    """Decrypted bytes OpenSSL holds that a socket poll can't see."""
+    @parameter
+    if https_built():
+        return Int(external_call["SSL_pending", Int32](ssl))
+    return 0
+
+
 def tls_read_some(ssl: Int, mut buf: List[UInt8], max_bytes: Int) -> Int:
     @parameter
     if not https_built():

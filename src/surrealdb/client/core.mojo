@@ -3,7 +3,7 @@ from memory import ArcPointer
 
 from ..cbor import CborCodec
 from ..json import JsonCodec
-from ..errors import fail_connection, fail_unsupported_feature
+from ..errors import fail_connection, fail_live, fail_unsupported_feature
 from ..query_builder import (
     CreateBuilder,
     DeleteBuilder,
@@ -19,7 +19,7 @@ from ..query_builder import (
 from ..rpc import FeatureFlag, RequestBuilder, parse_bindings_json
 from ..types import ClientOptions, ConnectOptions, QueryResultChunk, RpcRequest, RpcResponse
 from ..transport import ActiveEngine, EngineCapabilities, EngineType, HttpTransport, WebSocketTransport
-from ..transport.websocket import LiveNotificationRaw
+from ..live.query import LiveNotification
 from ..value.types import Uuid
 from ..value.value import Value, ValueKind, escape_ident
 from ..cbor.value_codec import decode_value
@@ -543,23 +543,28 @@ struct AsyncSurrealClient(Copyable, Movable):
     def live_raw(
         mut self,
         table: String,
+        diff: Bool = False,
         session: Optional[String] = None,
     ) -> RpcResponse:
         if not self.capabilities().live_queries:
             fail_unsupported_feature("live queries are not supported by this engine")
-        return self._send(self._s[].request_builder.live_query(table, session=session))
+        return self._send(self._s[].request_builder.live_query(table, diff=diff, session=session))
 
     def live_query(
         mut self,
         table: String,
+        diff: Bool = False,
         session: Optional[String] = None,
     ) -> String:
-        var resp = self.live_raw(table, session=session)
-        var id = resp.value()
+        """Starts a live query on `table` and returns its id (UUID text).
+        With `diff`, notifications carry JSON Patch diffs instead of the
+        whole record. Read notifications with next_notification()."""
+        var id = self.live_raw(table, diff=diff, session=session).value()
         if id.kind == ValueKind.UUID:
             return id.as_uuid().value
         if id.is_string():
             return id.as_string()
+        fail_live("live query returned " + id.to_string() + " instead of an id")
         return ""
 
     def kill(
@@ -569,18 +574,32 @@ struct AsyncSurrealClient(Copyable, Movable):
     ):
         if not self.capabilities().live_queries:
             fail_unsupported_feature("kill is not supported by this engine")
-        _ = self._send(self._s[].request_builder.kill_query(query_id, session=session))
+        _check(self._send(self._s[].request_builder.kill_query(query_id, session=session)))
 
-    def poll_notifications(mut self) -> List[LiveNotificationRaw]:
-        var out = List[LiveNotificationRaw]()
+    def next_notification(
+        mut self,
+        timeout_ms: Int = -1,
+        query_id: Optional[String] = None,
+    ) -> Optional[LiveNotification]:
+        """The next live notification (for `query_id`, if given), waiting
+        up to `timeout_ms` milliseconds for one to arrive; a negative
+        timeout waits indefinitely and 0 returns only what has already
+        arrived. None on timeout. Notifications that arrive while other
+        calls are waiting for their responses are queued, not lost."""
+        if not self.capabilities().live_queries:
+            fail_unsupported_feature("live queries are not supported by this engine")
         if not self._s[].active_engine:
-            return out^
+            return None
+        return self._s[].active_engine.value().next_notification(timeout_ms, query_id)
+
+    def poll_notifications(mut self) -> List[LiveNotification]:
+        """Every notification that has already arrived, without waiting."""
+        var out = List[LiveNotification]()
         while True:
-            var notif = self._s[].active_engine.value().pop_any_notification()
+            var notif = self.next_notification(0)
             if not notif:
-                break
+                return out^
             out.append(notif.value().copy())
-        return out^
 
     # --- Sessions ---
 
@@ -809,6 +828,12 @@ struct AsyncSessionHandle(Copyable, Movable):
     def unset(mut self, name: String):
         self.client.unset(name, session=self.session_id)
 
+    def live_query(mut self, table: String, diff: Bool = False) -> String:
+        return self.client.live_query(table, diff=diff, session=self.session_id)
+
+    def kill(mut self, query_id: String):
+        self.client.kill(query_id, session=self.session_id)
+
     def begin_transaction(mut self) -> AsyncTransactionHandle:
         return self.client.begin_transaction(session=self.session_id)
 
@@ -980,6 +1005,22 @@ struct SurrealClient(Copyable, Movable):
     ) -> Value:
         return self.inner.api(path, method, body, headers, query)
 
+    def live_query(mut self, table: String, diff: Bool = False) -> String:
+        return self.inner.live_query(table, diff=diff)
+
+    def kill(mut self, query_id: String):
+        self.inner.kill(query_id)
+
+    def next_notification(
+        mut self,
+        timeout_ms: Int = -1,
+        query_id: Optional[String] = None,
+    ) -> Optional[LiveNotification]:
+        return self.inner.next_notification(timeout_ms, query_id)
+
+    def poll_notifications(mut self) -> List[LiveNotification]:
+        return self.inner.poll_notifications()
+
     def begin_transaction(mut self) -> TransactionHandle:
         return TransactionHandle(self.inner.begin_transaction())
 
@@ -1007,6 +1048,12 @@ struct SessionHandle(Copyable, Movable):
 
     def unset(mut self, name: String):
         self.inner.unset(name)
+
+    def live_query(mut self, table: String, diff: Bool = False) -> String:
+        return self.inner.live_query(table, diff=diff)
+
+    def kill(mut self, query_id: String):
+        self.inner.kill(query_id)
 
     def begin_transaction(mut self) -> TransactionHandle:
         return TransactionHandle(self.inner.begin_transaction())

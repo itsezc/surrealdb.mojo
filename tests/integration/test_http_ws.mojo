@@ -9,6 +9,8 @@ from surrealdb import (
     ConnectOptions,
     DateTime,
     Duration,
+    LiveAction,
+    LiveNotification,
     RecordId,
     RpcFormat,
     Table,
@@ -624,6 +626,103 @@ def test_ws_session_handle_shares_connection():
     var raised = False
     try:
         _ = session.query("RETURN 4;")
+    except:
+        raised = True
+    assert_true(raised)
+
+
+def _next(mut client: AsyncSurrealClient, query_id: String) -> LiveNotification:
+    var got = client.next_notification(5000, Optional(query_id))
+    if not got:
+        raise Error("no notification within 5s")
+    return got.value().copy()
+
+
+def test_ws_live_query_notifications():
+    """The live id came back as garbage, notifications had an empty query
+    id and nothing read the socket between requests."""
+    var client = _ws_client_root()
+    _ = client.signin(_root_creds())
+    client.use("test", "test")
+    _ = client.query("DEFINE TABLE OVERWRITE live_cbor SCHEMALESS;")
+    var id = client.live_query("live_cbor")
+    assert_true(Uuid(id).to_bytes().__len__() == 16)
+
+    _ = client.query("CREATE live_cbor:a SET n = 1;")
+    # Arrives while another request waits for its response; it is queued.
+    assert_true(client.query("RETURN 7;").take(0).as_int() == 7)
+    _ = client.query("UPDATE live_cbor:a SET n = 2;")
+    _ = client.query("DELETE live_cbor:a;")
+
+    var created = _next(client, id)
+    assert_true(created.query_id == id)
+    assert_true(created.action == LiveAction.CREATE)
+    assert_true(created.record.as_record_id().to_string() == "live_cbor:a")
+    assert_true(created.result["n"].as_int() == 1)
+    var updated = _next(client, id)
+    assert_true(updated.action == LiveAction.UPDATE)
+    assert_true(updated.result["n"].as_int() == 2)
+    var deleted = _next(client, id)
+    assert_true(deleted.action == LiveAction.DELETE)
+
+    # Nothing else is pending: a short wait times out.
+    assert_false(client.next_notification(200, Optional(id)).__bool__())
+
+    client.kill(id)
+    _ = client.query("CREATE live_cbor:b;")
+    var after = client.poll_notifications()
+    for n in after:
+        assert_true(n.query_id != id or n.is_killed())
+    client.close()
+
+
+def test_ws_live_query_json():
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        _ws_url(),
+        ConnectOptions(
+            namespace=Optional(String("test")),
+            database=Optional(String("test")),
+            format=RpcFormat.JSON,
+        ),
+    )
+    # signin takes credentials already encoded in the wire format.
+    _ = client.signin(List[UInt8](String('{"user":"root","pass":"root"}').as_bytes()))
+    client.use("test", "test")
+    _ = client.query("DEFINE TABLE OVERWRITE live_json SCHEMALESS;")
+    var id = client.live_query("live_json")
+    assert_true(len(id) == 36)
+    _ = client.query("CREATE live_json:a SET n = 1;")
+    var created = _next(client, id)
+    assert_true(created.query_id == id)
+    assert_true(created.action == LiveAction.CREATE)
+    assert_true(created.result["n"].as_int() == 1)
+    client.kill(id)
+    client.close()
+
+
+def test_ws_live_query_in_session():
+    var client = _ws_client_root()
+    var token = client.signin(_root_creds()).value().as_string()
+    var session = client.new_session()
+    session.authenticate(token)
+    session.use("test", "test")
+    _ = session.query("DEFINE TABLE OVERWRITE live_session SCHEMALESS;")
+    var id = session.live_query("live_session")
+    _ = session.query("CREATE live_session:a;")
+    var got = _next(client, id)
+    assert_true(got.action == LiveAction.CREATE)
+    assert_true(got.session == session.session_id.value())
+    session.kill(id)
+    client.close()
+
+
+def test_http_live_query_unsupported():
+    var client = AsyncSurrealClient()
+    _ = client.connect(_http_url())
+    var raised = False
+    try:
+        _ = client.next_notification(0)
     except:
         raised = True
     assert_true(raised)

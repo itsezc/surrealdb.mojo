@@ -220,6 +220,23 @@ def tcp_read_some(fd: Int32, mut buf: List[UInt8], max_bytes: Int) -> Int:
     return n
 
 
+def tcp_wait_readable(fd: Int32, timeout_ms: Int) -> Bool:
+    """Waits up to `timeout_ms` (forever if negative) for `fd` to become
+    readable. False on timeout."""
+    # struct pollfd { int fd; short events; short revents; }
+    var pfd = List[Int32](length=2, fill=0)
+    pfd[0] = fd
+    pfd[1] = Int32(1)  # events = POLLIN, revents = 0 (little-endian)
+    # nfds_t is unsigned int on macOS and unsigned long on Linux; a 64-bit
+    # argument is read correctly by both.
+    var rc = external_call["poll", Int32](
+        pfd.unsafe_ptr(), Int64(1), Int32(timeout_ms)
+    )
+    if rc < 0:
+        fail_connection("poll failed")
+    return rc > 0
+
+
 fn tcp_close(fd: Int32):
     if fd >= 0:
         _ = external_call["close", Int32](fd)

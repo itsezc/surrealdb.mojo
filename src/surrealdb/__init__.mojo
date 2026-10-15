@@ -59,10 +59,9 @@ from .transport import (
     EngineCapabilities,
     EngineType,
     HttpTransport,
-    LiveNotificationRaw,
     WebSocketTransport,
 )
-from .live import LiveNotification, LiveQuery
+from .live import LiveAction, LiveNotification, LiveQuery
 from .auth import StaticCredentialProvider
 from .value import (
     BoundExcluded,

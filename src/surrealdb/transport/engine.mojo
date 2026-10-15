@@ -2,7 +2,8 @@ from std.collections import List, Optional
 
 from .engine_trait import EngineCapabilities
 from .http import HttpTransport
-from .websocket import LiveNotificationRaw, WebSocketTransport
+from ..live.query import LiveNotification
+from .websocket import WebSocketTransport
 
 
 struct EngineType:
@@ -72,12 +73,11 @@ struct ActiveEngine(Copyable, Movable):
             return EngineCapabilities.http()
         return EngineCapabilities.websocket()
 
-    def pop_any_notification(mut self) -> Optional[LiveNotificationRaw]:
+    def next_notification(
+        mut self,
+        timeout_ms: Int,
+        query_id: Optional[String] = None,
+    ) -> Optional[LiveNotification]:
         if self.kind != EngineType.WEBSOCKET or not self.websocket:
             return None
-        return self.websocket.value().pop_any_notification()
-
-    def pop_notification(mut self, query_id: String) -> Optional[LiveNotificationRaw]:
-        if self.kind != EngineType.WEBSOCKET or not self.websocket:
-            return None
-        return self.websocket.value().pop_notification(query_id)
+        return self.websocket.value().next_notification(timeout_ms, query_id)

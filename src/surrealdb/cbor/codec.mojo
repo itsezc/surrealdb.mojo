@@ -152,69 +152,6 @@ struct CborCodec(Copyable, Movable):
                 out.append(b)
         return out^
 
-    def decode_live_notification(
-        self, payload: List[UInt8]
-    ) -> Optional[Tuple[String, String, List[UInt8]]]:
-        # Returns (query_id, action, record_raw) if this is an unsolicited live notification.
-        # A notification has "id": null in the envelope.
-        if len(payload) < 2:
-            return None
-
-        var head = self._read_head(payload, 0)
-        if head[0] != 5:
-            return None
-
-        var pairs = head[2]
-        var cursor = head[3]
-        var id_is_null = False
-        var action = String("")
-        var result_raw = List[UInt8]()
-
-        for _ in range(pairs):
-            var key_start = cursor
-            cursor = self._item_end(payload, key_start)
-            if cursor <= key_start:
-                return None
-            var key = self._decode_text_item(payload, key_start)
-
-            var val_start = cursor
-            cursor = self._item_end(payload, val_start)
-            if cursor <= val_start:
-                return None
-
-            if key == "id":
-                # Check for null (0xF6)
-                if val_start < len(payload) and payload[val_start] == UInt8(0xF6):
-                    id_is_null = True
-            elif key == "result":
-                result_raw = self._slice(payload, val_start, cursor)
-                # Try to extract action from the result map
-                action = self._extract_action(result_raw)
-
-        if not id_is_null:
-            return None
-        return Optional(Tuple[String, String, List[UInt8]](String(""), action^, result_raw^))
-
-    def _extract_action(self, payload: List[UInt8]) -> String:
-        var head = self._read_head(payload, 0)
-        if head[0] != 5:
-            return ""
-        var pairs = head[2]
-        var cursor = head[3]
-        for _ in range(pairs):
-            var key_start = cursor
-            cursor = self._item_end(payload, key_start)
-            if cursor <= key_start:
-                return ""
-            var key = self._decode_text_item(payload, key_start)
-            var val_start = cursor
-            cursor = self._item_end(payload, val_start)
-            if cursor <= val_start:
-                return ""
-            if key == "action":
-                return self._decode_text_item(payload, val_start)
-        return ""
-
     def encode_tagged_text(self, tag: Int, value: String) -> List[UInt8]:
         var out = List[UInt8]()
         self._encode_tag(tag, out)
