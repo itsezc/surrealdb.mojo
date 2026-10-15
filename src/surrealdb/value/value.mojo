@@ -266,8 +266,10 @@ struct Value(Copyable, Movable, Sized, Stringable):
         v.kind = ValueKind.RANGE
         v._int = begin_bound
         v._nanos = end_bound
-        v._items.append(begin.copy())
-        v._items.append(end.copy())
+        # An unbounded end holds NONE, so the ignored value can't make two
+        # equal ranges differ.
+        v._items.append(Value.none() if begin_bound == RangeBound.UNBOUNDED else begin.copy())
+        v._items.append(Value.none() if end_bound == RangeBound.UNBOUNDED else end.copy())
         return v^
 
     @staticmethod
@@ -534,6 +536,15 @@ struct Value(Copyable, Movable, Sized, Stringable):
                         found = self._items[i] == other._items[j]
                         break
                 if not found:
+                    return False
+            return True
+        if self.kind == ValueKind.SET:
+            # Members carry no order; the server may send its own.
+            for item in self._items:
+                if not other._has_item(item):
+                    return False
+            for item in other._items:
+                if not self._has_item(item):
                     return False
             return True
         for i in range(len(self._items)):
@@ -897,11 +908,14 @@ def parse_datetime(text: String) -> DateTime:
     var nanos = 0
     if i < n and Int(b[i]) == 0x2E:  # '.'
         i += 1
+        var frac_start = i
         var scale = 100_000_000
         while i < n and Int(b[i]) >= 0x30 and Int(b[i]) <= 0x39:
             nanos += (Int(b[i]) - 0x30) * scale
             scale //= 10
             i += 1
+        if i == frac_start:
+            raise Error("invalid datetime: no digits after '.' in " + text)
     var offset = 0
     if i < n and (Int(b[i]) == 0x5A or Int(b[i]) == 0x7A):  # 'Z' / 'z'
         i += 1
