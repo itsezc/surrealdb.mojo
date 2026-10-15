@@ -1031,6 +1031,30 @@ struct SessionHandle(Copyable, Movable):
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
         return self.inner.query(query, bindings_json)
 
+    def signin(mut self, var credentials_cbor: List[UInt8]) -> RpcResponse:
+        return self.inner.signin(credentials_cbor^)
+
+    def authenticate(mut self, token: String):
+        self.inner.authenticate(token)
+
+    def invalidate(mut self):
+        self.inner.invalidate()
+
+    def create(mut self, target: Value, content: Value) -> RpcResponse:
+        return self.inner.create(target, content)
+
+    def create(mut self, thing: String, content_json: String) -> RpcResponse:
+        return self.inner.create(thing, content_json)
+
+    def select(mut self, target: Value) -> RpcResponse:
+        return self.inner.select(target)
+
+    def select(mut self, thing: String) -> RpcResponse:
+        return self.inner.select(thing)
+
+    def set(mut self, name: String, var value_cbor: List[UInt8]):
+        self.inner.set(name, value_cbor^)
+
     def set_string(mut self, name: String, value: String):
         self.inner.set_string(name, value)
 

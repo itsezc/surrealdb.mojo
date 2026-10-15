@@ -11,6 +11,7 @@ from surrealdb import (
     Duration,
     RecordId,
     RpcFormat,
+    SurrealClient,
     Table,
     Uuid,
     Value,
@@ -672,6 +673,28 @@ def test_ws_session_handle_shares_connection():
     except:
         raised = True
     assert_true(raised)
+
+
+def test_ws_sync_session_handle_authenticates():
+    """The synchronous SessionHandle had no signin/authenticate, so a new
+    session could never leave the anonymous scope."""
+    var root = _ws_client_root()
+    var token = root.signin(_root_creds()).value().as_string()
+    var client = SurrealClient()
+    _ = client.connect(_ws_url())
+    var session = client.new_session()
+    session.authenticate(token)
+    session.use("test", "test")
+    assert_true(session.query("RETURN session::ns();").take(0).as_string() == "test")
+    _ = session.query("INFO FOR ROOT;").take(0)
+    session.invalidate()
+    var raised = False
+    try:
+        _ = session.query("INFO FOR ROOT;").take(0)
+    except:
+        raised = True
+    assert_true(raised)
+    client.close()
 
 
 def main():
