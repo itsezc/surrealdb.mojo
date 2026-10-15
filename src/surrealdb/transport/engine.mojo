@@ -45,6 +45,19 @@ struct ActiveEngine(Copyable, Movable):
             raise Error("ActiveEngine: websocket transport not initialized")
         return self.websocket.value().round_trip(payload)
 
+    def set_http_state(
+        mut self,
+        auth_header: Optional[String],
+        namespace: Optional[String],
+        database: Optional[String],
+    ):
+        """HTTP is stateless, so the client's auth, namespace and database go
+        on every request as headers. No-op for other engines."""
+        if self.kind == EngineType.HTTP and self.http:
+            self.http.value().auth_header = auth_header
+            self.http.value().namespace = namespace
+            self.http.value().database = database
+
     def close(mut self):
         if self.kind == EngineType.WEBSOCKET and self.websocket:
             self.websocket.value().close()

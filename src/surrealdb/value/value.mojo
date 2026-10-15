@@ -481,6 +481,16 @@ struct Value(Copyable, Movable, Sized, Stringable):
         self._keys.append(key)
         self._items.append(value.copy())
 
+    def remove(mut self, key: String) -> Bool:
+        """Removes field `key` of an object. Returns whether it was present."""
+        self._expect(ValueKind.OBJECT)
+        for i in range(len(self._keys)):
+            if self._keys[i] == key:
+                _ = self._keys.pop(i)
+                _ = self._items.pop(i)
+                return True
+        return False
+
     def append(mut self, value: Value):
         """Appends to an array or set."""
         if self.kind != ValueKind.ARRAY and self.kind != ValueKind.SET:

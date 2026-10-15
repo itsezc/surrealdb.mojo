@@ -510,5 +510,86 @@ def test_http_api_invoke():
     _check_api(client)
 
 
+# ---------- Connection state ----------
+
+
+def _raises(mut client: AsyncSurrealClient, sql: String) -> Bool:
+    try:
+        _ = client.query(sql).take(0)
+    except:
+        return True
+    return False
+
+
+def test_http_auth_and_use_stick():
+    """HTTP is stateless: the engine used to be built once at connect, so
+    signin, authenticate, use and invalidate had no effect on later
+    requests."""
+    var setup = _http_client_root()
+    _ = setup.query("DEFINE NAMESPACE IF NOT EXISTS other; USE NS other; DEFINE DATABASE IF NOT EXISTS db2;")
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        _http_url(),
+        ConnectOptions(namespace=Optional(String("test")), database=Optional(String("test"))),
+    )
+    # Anonymous: root-only statements fail.
+    assert_true(_raises(client, "INFO FOR ROOT;"))
+
+    var auth = client.signin(_root_creds())
+    assert_true(auth.is_ok())
+    var token = auth.value().as_string()
+    assert_true(not _raises(client, "INFO FOR ROOT;"))
+
+    client.use("other", "db2")
+    var where_am_i = client.query("RETURN [session::ns(), session::db()];").take(0)
+    assert_true(where_am_i[0].as_string() == "other" and where_am_i[1].as_string() == "db2")
+
+    client.invalidate()
+    assert_true(_raises(client, "INFO FOR ROOT;"))
+
+    client.authenticate(token)
+    assert_true(not _raises(client, "INFO FOR ROOT;"))
+
+    # A rejected token raises and leaves the working one in place.
+    var rejected = False
+    try:
+        client.authenticate("not-a-token")
+    except:
+        rejected = True
+    assert_true(rejected)
+    assert_true(not _raises(client, "INFO FOR ROOT;"))
+
+
+def test_http_variables_stick():
+    var client = _http_client_root()
+    client.set("greeting", Value(String("hello")))
+    client.set_int("n", 41)
+    var vars = Value.object()
+    vars.put("n", 1)  # a query's own variable wins
+    var out = client.query("RETURN [$greeting, $n];", vars).take(0)
+    assert_true(out[0].as_string() == "hello" and out[1].as_int() == 1)
+    assert_true(client.query("RETURN $n + 1;").take(0).as_int() == 42)
+    client.unset("greeting")
+    assert_true(client.query("RETURN $greeting;").take(0).is_none())
+
+
+def test_ws_connect_options_apply():
+    """ConnectOptions' namespace, database and token were ignored on WS."""
+    var root = _ws_client_root()
+    var token = root.signin(_root_creds()).value().as_string()
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        _ws_url(),
+        ConnectOptions(
+            namespace=Optional(String("test")),
+            database=Optional(String("test")),
+            access_token=Optional(token),
+        ),
+    )
+    assert_true(not _raises(client, "INFO FOR ROOT;"))
+    var ns = client.query("RETURN session::ns();").take(0)
+    assert_true(ns.as_string() == "test")
+
+
 def main():
     TestSuite.discover_tests[__functions_in_module()]().run()

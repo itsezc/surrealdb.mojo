@@ -20,6 +20,8 @@ from ..types import ClientOptions, ConnectOptions, QueryResultChunk, RpcRequest,
 from ..transport import ActiveEngine, EngineCapabilities, EngineType, HttpTransport, WebSocketTransport
 from ..transport.websocket import LiveNotificationRaw
 from ..value.value import Value, ValueKind, escape_ident
+from ..cbor.value_codec import decode_value
+from ..json.value import decode_json_value
 
 
 struct AsyncSurrealClient(Copyable, Movable):
@@ -37,6 +39,9 @@ struct AsyncSurrealClient(Copyable, Movable):
     var database: Optional[String]
     var access_token: Optional[String]
     var tls_insecure: Bool
+    # Variables set with `set` on an HTTP connection. HTTP is stateless, so
+    # they are kept here and sent with every query.
+    var http_vars: Value
 
     var active_engine: Optional[ActiveEngine]
 
@@ -58,6 +63,7 @@ struct AsyncSurrealClient(Copyable, Movable):
         self.database = None
         self.access_token = None
         self.tls_insecure = False
+        self.http_vars = Value.object()
         self.active_engine = None
 
     def connect(
@@ -78,6 +84,16 @@ struct AsyncSurrealClient(Copyable, Movable):
 
         self.active_engine = Optional(self._build_engine(endpoint))
         self.connected = True
+
+        # A WebSocket connection holds its own state, so apply the options
+        # now. HTTP sends them as headers on every request instead.
+        if not self._is_http():
+            if self.namespace and self.database:
+                _check(self._send(self.request_builder.use_ns_db(
+                    self.namespace.value(), self.database.value()
+                )))
+            if self.access_token and not _is_scheme_token(self.access_token.value()):
+                _check(self._send(self.request_builder.authenticate(self.access_token.value())))
         return True
 
     def close(mut self):
@@ -119,10 +135,12 @@ struct AsyncSurrealClient(Copyable, Movable):
         database: String,
         session: Optional[String] = None,
     ):
-        self.namespace = Optional(namespace)
-        self.database = Optional(database)
         var req = self.request_builder.use_ns_db(namespace, database, session=session)
-        _ = self._send(req)
+        if not session:
+            # Set first, so an HTTP request already carries the new headers.
+            self.namespace = Optional(namespace)
+            self.database = Optional(database)
+        _check(self._send(req))
 
     def query(
         mut self,
@@ -133,6 +151,12 @@ struct AsyncSurrealClient(Copyable, Movable):
     ) -> RpcResponse:
         """Runs `query` with each field of the object `vars` bound as
         `$field`. Prefer this to building SurrealQL from strings."""
+        if self._is_http() and len(self.http_vars) > 0 and vars.is_object():
+            # Variables from `set`, overridden by this query's own.
+            var merged = self.http_vars.copy()
+            for key in vars.keys():
+                merged.put(key, vars[key])
+            return self._send(self.request_builder.query(query, merged, session=session, txn=txn))
         var req = self.request_builder.query(query, vars, session=session, txn=txn)
         return self._send(req)
 
@@ -144,8 +168,7 @@ struct AsyncSurrealClient(Copyable, Movable):
         txn: Optional[String] = None,
     ) -> RpcResponse:
         """As above, with the bindings given as a JSON object."""
-        var req = self.request_builder.query(query, bindings_json, session=session, txn=txn)
-        return self._send(req)
+        return self.query(query, parse_bindings_json(bindings_json), session=session, txn=txn)
 
     def new_query(self, table: String) -> QueryBuilder:
         return QueryBuilder(table)
@@ -383,7 +406,26 @@ struct AsyncSurrealClient(Copyable, Movable):
         var value_cbor: List[UInt8],
         session: Optional[String] = None,
     ):
-        _ = self._send(self.request_builder.let_var(name, value_cbor^, session=session))
+        """Sets `$name` for later queries. `value_cbor` is the value encoded
+        in the client's wire format."""
+        if self._is_http():
+            var value: Value
+            if self.format == "json":
+                value = decode_json_value(value_cbor)
+            else:
+                value = decode_value(value_cbor)
+            self.http_vars.put(name, value)
+            return
+        _check(self._send(self.request_builder.let_var(name, value_cbor^, session=session)))
+
+    def set(
+        mut self,
+        name: String,
+        value: Value,
+        session: Optional[String] = None,
+    ):
+        """Sets `$name` for later queries."""
+        self.set(name, self.request_builder.value(value), session=session)
 
     def set_string(
         mut self,
@@ -391,7 +433,7 @@ struct AsyncSurrealClient(Copyable, Movable):
         value: String,
         session: Optional[String] = None,
     ):
-        self.set(name, self.cbor.encode_text(value), session=session)
+        self.set(name, Value.string(value), session=session)
 
     def set_int(
         mut self,
@@ -399,7 +441,7 @@ struct AsyncSurrealClient(Copyable, Movable):
         value: Int,
         session: Optional[String] = None,
     ):
-        self.set(name, self.cbor.encode_int(value), session=session)
+        self.set(name, Value.integer(value), session=session)
 
     def set_bool(
         mut self,
@@ -407,14 +449,17 @@ struct AsyncSurrealClient(Copyable, Movable):
         value: Bool,
         session: Optional[String] = None,
     ):
-        self.set(name, self.cbor.encode_bool(value), session=session)
+        self.set(name, Value.boolean(value), session=session)
 
     def unset(
         mut self,
         name: String,
         session: Optional[String] = None,
     ):
-        _ = self._send(self.request_builder.unset_var(name, session=session))
+        if self._is_http():
+            _ = self.http_vars.remove(name)
+            return
+        _check(self._send(self.request_builder.unset_var(name, session=session)))
 
     # --- Function invocation ---
 
@@ -435,7 +480,7 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
     ) -> RpcResponse:
         var resp = self._send(self.request_builder.signin(credentials_cbor^, session=session))
-        if resp.is_ok():
+        if resp.is_ok() and not session:
             var token = _token_of(resp.result_value)
             if token:
                 self.access_token = token
@@ -446,22 +491,37 @@ struct AsyncSurrealClient(Copyable, Movable):
         var credentials_cbor: List[UInt8],
         session: Optional[String] = None,
     ) -> RpcResponse:
-        return self._send(self.request_builder.signup(credentials_cbor^, session=session))
+        var resp = self._send(self.request_builder.signup(credentials_cbor^, session=session))
+        if resp.is_ok() and not session:
+            var token = _token_of(resp.result_value)
+            if token:
+                self.access_token = token
+        return resp^
 
     def authenticate(
         mut self,
         token: String,
         session: Optional[String] = None,
     ):
-        self.access_token = Optional(token)
-        _ = self._send(self.request_builder.authenticate(token, session=session))
+        """Authenticates with `token`. Raises, and keeps the previous
+        token, if the server rejects it."""
+        var previous = self.access_token
+        if not session:
+            self.access_token = Optional(token)
+        try:
+            _check(self._send(self.request_builder.authenticate(token, session=session)))
+        except e:
+            if not session:
+                self.access_token = previous
+            raise e^
 
     def invalidate(
         mut self,
         session: Optional[String] = None,
     ):
-        self.access_token = None
-        _ = self._send(self.request_builder.invalidate(session=session))
+        if not session:
+            self.access_token = None
+        _check(self._send(self.request_builder.invalidate(session=session)))
 
     # --- Live queries ---
 
@@ -611,31 +671,27 @@ struct AsyncSurrealClient(Copyable, Movable):
 
         if not self.active_engine:
             fail_connection("no active engine")
+        self.active_engine.value().set_http_state(
+            _auth_header(self.access_token), self.namespace, self.database
+        )
         var response_payload = self.active_engine.value().round_trip(payload)
 
         if self.format == "json":
             return self.json.decode_rpc_response(response_payload)
         return self.cbor.decode_rpc_response(response_payload)
 
+    def _is_http(self) -> Bool:
+        if self.endpoint:
+            var e = self.endpoint.value()
+            return e.startswith("http://") or e.startswith("https://")
+        return False
+
     def _build_engine(mut self, endpoint: String) -> ActiveEngine:
         if endpoint.startswith("http://") or endpoint.startswith("https://"):
-            var auth_header: Optional[String] = None
-            if self.access_token:
-                var tok = self.access_token.value()
-                # Pass-through if there's already a scheme; otherwise
-                # assume a raw JWT and prepend `Bearer`.
-                if (
-                    tok.startswith("Bearer ")
-                    or tok.startswith("Basic ")
-                    or tok.startswith("Digest ")
-                ):
-                    auth_header = Optional(tok)
-                else:
-                    auth_header = Optional("Bearer " + tok)
             return ActiveEngine.http_engine(
                 HttpTransport(
                     endpoint,
-                    auth_header=auth_header,
+                    auth_header=_auth_header(self.access_token),
                     namespace=self.namespace,
                     database=self.database,
                     timeout_ms=self.options.timeout_ms,
@@ -650,6 +706,31 @@ struct AsyncSurrealClient(Copyable, Movable):
                 tls_insecure=self.tls_insecure,
             )
         )
+
+
+def _check(resp: RpcResponse):
+    """Raises if the server answered with an error."""
+    if resp.is_error():
+        _ = resp.value()
+
+
+fn _is_scheme_token(token: String) -> Bool:
+    return (
+        token.startswith("Bearer ")
+        or token.startswith("Basic ")
+        or token.startswith("Digest ")
+    )
+
+
+fn _auth_header(token: Optional[String]) -> Optional[String]:
+    """The Authorization header for `token`: passed through if it already
+    names a scheme, otherwise sent as a bearer token."""
+    if not token:
+        return None
+    var tok = token.value()
+    if _is_scheme_token(tok):
+        return Optional(tok)
+    return Optional("Bearer " + tok)
 
 
 def _token_of(result: Value) -> Optional[String]:
