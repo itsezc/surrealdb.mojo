@@ -1,7 +1,8 @@
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from std.collections import List, Optional
 
 from surrealdb.json import JsonCodec
+from surrealdb.json.value import decode_json_value
 from surrealdb.types import RpcRequest
 
 
@@ -99,6 +100,31 @@ def test_decode_response_error():
     assert_true(not resp.is_ok())
     assert_equal(resp.error_code().value(), -32000)
     assert_equal(resp.error_message().value(), "bad request")
+
+
+def _decode(text: String) -> String:
+    return decode_json_value(List[UInt8](text.as_bytes())).as_string()
+
+
+def test_decode_rejects_malformed_json():
+    """Malformed input was normalised into a different value."""
+    # Numbers follow the JSON grammar.
+    for bad in ['01', '1+2', '1.', '-', '1e', '.5', '+1', '--1']:
+        with assert_raises(contains="JSON"):
+            _ = decode_json_value(List[UInt8](String(bad).as_bytes()))
+    assert_equal(decode_json_value(List[UInt8](String("-0.5e+3").as_bytes())).as_float(), -500.0)
+    assert_equal(decode_json_value(List[UInt8](String("0").as_bytes())).as_int(), 0)
+    # Raw control characters must be escaped.
+    with assert_raises(contains="control character"):
+        _ = _decode('"a\nb"')
+    assert_equal(_decode('"a\\nb"'), "a\nb")
+    # A high surrogate must be followed by a low one, and a low one can't
+    # stand alone.
+    with assert_raises(contains="surrogate"):
+        _ = _decode('"\\uD800\\u0000"')
+    with assert_raises(contains="surrogate"):
+        _ = _decode('"\\uDC00"')
+    assert_equal(_decode('"\\uD83D\\uDE00"'), "😀")
 
 
 def main():
