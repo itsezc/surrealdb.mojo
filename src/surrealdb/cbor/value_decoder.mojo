@@ -273,6 +273,9 @@ struct CborValueDecoder:
             return Duration.parse(inner.text_val)
         if inner.kind != "array" or len(inner.array_items) > 2:
             raise Error("Duration tag 14 must wrap an array of at most 2 integers")
+        for item in inner.array_items:
+            if item.kind != "int":
+                raise Error("Duration tag 14 must wrap integers")
         var seconds = 0
         var nanos = 0
         if len(inner.array_items) >= 1:
