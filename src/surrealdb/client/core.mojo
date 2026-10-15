@@ -16,6 +16,7 @@ from ..rpc import FeatureFlag, RequestBuilder
 from ..types import ClientOptions, ConnectOptions, QueryResultChunk, RpcRequest, RpcResponse
 from ..transport import ActiveEngine, EngineCapabilities, EngineType, HttpTransport, WebSocketTransport
 from ..transport.websocket import LiveNotificationRaw
+from ..value.value import Value, ValueKind
 
 
 struct AsyncSurrealClient(Copyable, Movable):
@@ -318,8 +319,10 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
     ) -> RpcResponse:
         var resp = self._send(self.request_builder.signin(credentials_cbor^, session=session))
-        if resp.is_ok() and resp.result:
-            self.access_token = resp.result
+        if resp.is_ok():
+            var token = _token_of(resp.result_value)
+            if token:
+                self.access_token = token
         return resp^
 
     def signup(
@@ -361,12 +364,11 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
     ) -> String:
         var resp = self.live_raw(table, session=session)
-        if resp.result:
-            var raw = resp.result.value()
-            # Strip surrounding quotes if the result is a JSON string
-            if len(raw) >= 2 and raw[0:1] == '"' and raw[len(raw) - 1:len(raw)] == '"':
-                return String(raw[1:len(raw) - 1])
-            return raw
+        var id = resp.value()
+        if id.kind == ValueKind.UUID:
+            return id.as_uuid().value
+        if id.is_string():
+            return id.as_string()
         return ""
 
     def kill(
@@ -513,6 +515,19 @@ struct AsyncSurrealClient(Copyable, Movable):
                 tls_insecure=self.tls_insecure,
             )
         )
+
+
+def _token_of(result: Value) -> Optional[String]:
+    """The access token from a signin/signup result: a bare token string, or
+    an object with an `access` (or `token`) field."""
+    if result.is_string():
+        return Optional(result.as_string())
+    if result.is_object():
+        for field in ["access", "token"]:
+            var v = result.get(field)
+            if v and v.value().is_string():
+                return Optional(v.value().as_string())
+    return None
 
 
 struct AsyncSessionHandle(Copyable, Movable):

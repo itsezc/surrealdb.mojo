@@ -6,8 +6,17 @@ from .client import (
     SurrealClient,
     TransactionHandle,
 )
-from .cbor import CborCodec, CborTags, CborValueDecoder, CborValueEncoder, DecodedValue, encode_none
-from .json import JsonCodec
+from .cbor import (
+    CborCodec,
+    CborTags,
+    CborValueDecoder,
+    CborValueEncoder,
+    DecodedValue,
+    decode_value,
+    encode_none,
+    encode_value,
+)
+from .json import JsonCodec, decode_json_value, encode_json_value
 from .errors import (
     SurrealError,
     SurrealErrorInfo,
@@ -64,17 +73,23 @@ from .value import (
     FileRef,
     FutureValue,
     GeometryCollection,
+    GeometryType,
     GeometryLine,
     GeometryMultiLine,
     GeometryMultiPoint,
     GeometryMultiPolygon,
     GeometryPoint,
     GeometryPolygon,
+    RangeBound,
     RangeValue,
     RecordId,
     SurrealSet,
     Table,
     Uuid,
+    Value,
+    ValueKind,
+    escape_ident,
+    quote_string,
 )
 
 

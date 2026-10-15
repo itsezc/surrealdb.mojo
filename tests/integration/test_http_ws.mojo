@@ -5,13 +5,14 @@ from std.os import getenv
 from surrealdb import (
     AsyncSurrealClient,
     CborCodec,
-    CborValueDecoder,
     CborValueEncoder,
     ConnectOptions,
-    DecodedValue,
+    DateTime,
     Duration,
     RpcFormat,
     Uuid,
+    Value,
+    ValueKind,
 )
 
 
@@ -236,19 +237,6 @@ def test_http_transaction_inline_cancel_rolls_back():
 # ---------- Wire types ----------
 
 
-def _first_result(resp_raw: List[UInt8]) -> DecodedValue:
-    """`query` returns [{result, status, time}, ...]; pull the first `result`."""
-    var decoder = CborValueDecoder()
-    var top = decoder.decode(resp_raw)
-    assert_true(top.kind == "array" and len(top.array_items) > 0)
-    var stmt = top.array_items[0].copy()
-    assert_true(stmt.kind == "map")
-    for i in range(0, len(stmt.array_items), 2):
-        if stmt.array_items[i].text_val == "result":
-            return stmt.array_items[i + 1].copy()
-    raise Error("statement has no result")
-
-
 def test_ws_duration_round_trip():
     """Durations are sent as tag 14 [secs, nanos], which the server reads
     back as the same duration, and decoded from the server's tag 14."""
@@ -256,13 +244,12 @@ def test_ws_duration_round_trip():
     var enc = CborValueEncoder()
     client.set("d", enc.encode_duration(Duration(5401, 500_000_000)))
     var check = client.query("RETURN $d == 1h30m1s500ms;")
-    assert_true(_first_result(check.result_raw).bool_val)
+    assert_true(check.take(0).as_bool())
 
-    var decoder = CborValueDecoder()
-    var echoed = decoder.to_duration(_first_result(client.query("RETURN $d;").result_raw))
+    var echoed = client.query("RETURN $d;").take(0).as_duration()
     assert_true(echoed.seconds == 5401 and echoed.nanos == 500_000_000)
 
-    var zero = decoder.to_duration(_first_result(client.query("RETURN 0ns;").result_raw))
+    var zero = client.query("RETURN 0ns;").take(0).as_duration()
     assert_true(zero.seconds == 0 and zero.nanos == 0)
 
 
@@ -271,13 +258,72 @@ def test_ws_uuid_round_trip():
     string and re-encode to a value the server sees as equal."""
     var client = _ws_client_root()
     var text = String("0189f5d8-2a3c-7c0e-9b1d-3f6a5e4c2b1a")
-    var decoder = CborValueDecoder()
-    var u = decoder.to_uuid(_first_result(client.query("RETURN u'" + text + "';").result_raw))
+    var u = client.query("RETURN u'" + text + "';").take(0).as_uuid()
     assert_true(u.value == text)
 
     client.set("u", CborValueEncoder().encode_uuid(u))
     var check = client.query("RETURN type::is_uuid($u) AND $u == u'" + text + "';")
-    assert_true(_first_result(check.result_raw).bool_val)
+    assert_true(check.take(0).as_bool())
+
+
+# ---------- Value model ----------
+
+comptime _TYPES_QUERY = """RETURN {
+    int: 42, float: 1.5f, dec: 1.25dec, str: 'it\\'s', bool: true,
+    dur: 1h30m, dt: d'2024-02-29T12:00:00.5Z',
+    uuid: u'0189f5d8-2a3c-7c0e-9b1d-3f6a5e4c2b1a',
+    rid: person:tobie, num_rid: person:42, arr: [1, 'two'],
+    none: NONE, null: NULL, point: (1.5, 2.5), range: 1..=5,
+    nested: { a: { b: [0.25] } }
+};"""
+
+
+def _check_types(v: Value):
+    assert_true(v["int"].as_int() == 42)
+    assert_true(v["float"].as_float() == 1.5)
+    assert_true(v["dec"].as_decimal().value == "1.25")
+    assert_true(v["str"].as_string() == "it's")
+    assert_true(v["bool"].as_bool())
+    assert_true(v["dur"].as_duration().seconds == 5400)
+    var dt = v["dt"].as_datetime()
+    assert_true(dt.seconds == 1709208000 and dt.nanos == 500_000_000)
+    assert_true(v["uuid"].as_uuid().value == "0189f5d8-2a3c-7c0e-9b1d-3f6a5e4c2b1a")
+    assert_true(v["rid"].as_record_id().to_string() == "person:tobie")
+    assert_true(v["num_rid"].record_key().as_int() == 42)
+    assert_true(v["arr"][1].as_string() == "two")
+    assert_true(v["null"].is_null())
+    assert_true(v["point"].geometry_type() == "Point")
+    assert_true(v["range"].kind == ValueKind.RANGE)
+    assert_true(v["nested"]["a"]["b"][0].as_float() == 0.25)
+
+
+def test_ws_value_model():
+    var client = _ws_client_root()
+    var resp = client.query(_TYPES_QUERY)
+    _check_types(resp.take(0))
+    # The text form is SurrealQL: floats used to render as <float64> and
+    # UUIDs as tag(37, <bytes len=16>).
+    var text = resp.result.value()
+    assert_true(text.find("float: 1.5f") >= 0)
+    assert_true(text.find("u'0189f5d8-2a3c-7c0e-9b1d-3f6a5e4c2b1a'") >= 0)
+    assert_true(text.find("<float") < 0 and text.find("tag(") < 0)
+
+
+def test_http_value_model():
+    var client = _http_client_root()
+    _check_types(client.query(_TYPES_QUERY).take(0))
+
+
+def test_query_error_statement_raises():
+    var client = _http_client_root()
+    var resp = client.query("RETURN 1; THROW 'boom';")
+    assert_true(resp.take(0).as_int() == 1)
+    var raised = False
+    try:
+        _ = resp.take(1)
+    except e:
+        raised = String(e).find("boom") >= 0
+    assert_true(raised)
 
 
 def main():

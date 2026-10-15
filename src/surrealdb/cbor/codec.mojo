@@ -1,7 +1,9 @@
 from std.collections import List, Optional
 
 from ..types import RpcErrorObject, RpcRequest, RpcResponse
+from ..value.value import Value
 from .tags import CborTags
+from .value_codec import decode_value
 
 
 struct CborCodec(Copyable, Movable):
@@ -46,12 +48,13 @@ struct CborCodec(Copyable, Movable):
         # { "id": "...", "result": <cbor item>, "error": { "code": ..., "message": ... } }
         var response = RpcResponse(result_raw=payload.copy())
         if len(payload) == 0:
-            response.result = Optional(String("null"))
+            response.result = Optional(String("NULL"))
+            response.result_value = Value.null()
             return response^
 
         var head = self._read_head(payload, 0)
         if head[0] != 5:
-            response.result = Optional(self.decode_value_to_string(payload))
+            _set_result(response, payload)
             return response^
 
         var pairs = head[2]
@@ -79,15 +82,21 @@ struct CborCodec(Copyable, Movable):
                 response.error = self._decode_error_object(payload, value_start)
 
         if decoded_result:
-            response.result_raw = decoded_result.value().copy()
-        response.result = Optional(self.decode_value_to_string(response.result_raw))
+            var raw = decoded_result.value().copy()
+            response.result_raw = raw.copy()
+            _set_result(response, raw)
+        else:
+            response.result = Optional(String("NONE"))
         return response^
 
     def decode_value_to_string(self, payload: List[UInt8]) -> String:
+        """Renders a CBOR item as SurrealQL text."""
         if len(payload) == 0:
-            return "null"
-        var parsed = self._decode_value_at(payload, 0)
-        return parsed[0]
+            return "NULL"
+        try:
+            return decode_value(payload).to_string()
+        except e:
+            return "<undecodable: " + String(e) + ">"
 
     def encode_text(self, s: String) -> List[UInt8]:
         var out = List[UInt8]()
@@ -373,18 +382,8 @@ struct CborCodec(Copyable, Movable):
         if major == 6:
             return self._item_end(payload, cursor)
 
-        # simple / floats
+        # simple / floats: _read_head has already consumed any payload bytes
         if major == 7:
-            if ai < 24:
-                return cursor
-            if ai == 24:
-                return cursor + 1
-            if ai == 25:
-                return cursor + 2
-            if ai == 26:
-                return cursor + 4
-            if ai == 27:
-                return cursor + 8
             return cursor
 
         return at
@@ -399,22 +398,6 @@ struct CborCodec(Copyable, Movable):
             return ""
         var b = self._slice(payload, start, stop)
         return String(unsafe_from_utf8=Span(b))
-
-    def _try_render_record_id(self, payload: List[UInt8], at: Int) -> Optional[String]:
-        """Tag-8 inner is a 2-element array [table, id]. Returns
-        `"table:id"` when the inner is well-formed, None otherwise."""
-        var head = self._read_head(payload, at)
-        if head[0] != 4 or head[2] < 2:
-            return None
-        var cursor = head[3]
-        var table = self._decode_text_item(payload, cursor)
-        if len(table) == 0:
-            return None
-        var id_at = self._item_end(payload, cursor)
-        var id = self._decode_text_item(payload, id_at)
-        if len(id) == 0:
-            return None
-        return Optional(table + ":" + id)
 
     def _decode_int_item(self, payload: List[UInt8], at: Int) -> Optional[Int]:
         var head = self._read_head(payload, at)
@@ -462,90 +445,14 @@ struct CborCodec(Copyable, Movable):
             out.append(payload[i])
         return out^
 
-    def _decode_value_at(self, payload: List[UInt8], at: Int) -> Tuple[String, Int]:
-        var head = self._read_head(payload, at)
-        var major = head[0]
-        var ai = head[1]
-        var value = head[2]
-        var cursor = head[3]
 
-        if major < 0:
-            return Tuple(String("<invalid>"), at)
-
-        if major == 0:
-            return Tuple(String(value), cursor)
-        if major == 1:
-            return Tuple(String(-1 - value), cursor)
-        if major == 2:
-            return Tuple(String("<bytes len=" + String(value) + ">"), cursor + value)
-        if major == 3:
-            return Tuple(String("\"" + self._decode_text_item(payload, at) + "\""), cursor + value)
-        if major == 4:
-            var out = String("[")
-            var end = cursor
-            for i in range(value):
-                if i > 0:
-                    out += ", "
-                var item = self._decode_value_at(payload, end)
-                out += item[0]
-                end = item[1]
-            out += "]"
-            return Tuple(out^, end)
-        if major == 5:
-            var out = String("{")
-            var end = cursor
-            for i in range(value):
-                if i > 0:
-                    out += ", "
-                var key = self._decode_value_at(payload, end)
-                end = key[1]
-                var val = self._decode_value_at(payload, end)
-                end = val[1]
-                out += key[0] + ": " + val[0]
-            out += "}"
-            return Tuple(out^, end)
-        if major == 6:
-            # Render well-known SurrealDB tags in their natural SurrealQL
-            # form rather than the raw `tag(N, <inner>)` shape.
-            if value == CborTags.RECORD_ID:
-                var rid = self._try_render_record_id(payload, cursor)
-                if rid:
-                    return Tuple(rid.value(), self._item_end(payload, cursor))
-            if value == CborTags.NONE:
-                return Tuple(String("NONE"), self._item_end(payload, cursor))
-            if (
-                value == CborTags.UUID_STRING
-                or value == CborTags.DECIMAL_STRING
-                or value == CborTags.DURATION_STRING
-                or value == CborTags.TABLE
-            ):
-                # These tags wrap a plain string; render that without the
-                # surrounding `tag(N, "...")` noise.
-                var inner = self._decode_value_at(payload, cursor)
-                return Tuple(inner[0], inner[1])
-            var inner = self._decode_value_at(payload, cursor)
-            return Tuple(String("tag(" + String(value) + ", " + inner[0] + ")"), inner[1])
-        if major == 7:
-            if ai == 20:
-                return Tuple(String("false"), cursor)
-            if ai == 21:
-                return Tuple(String("true"), cursor)
-            if ai == 22:
-                return Tuple(String("null"), cursor)
-            if ai == 23:
-                return Tuple(String("undefined"), cursor)
-            if ai == 24:
-                return Tuple(String("simple(" + String(value) + ")"), cursor)
-            if ai == 25:
-                return Tuple(String("<float16>"), cursor)
-            if ai == 26:
-                return Tuple(String("<float32>"), cursor)
-            if ai == 27:
-                return Tuple(String("<float64>"), cursor)
-            return Tuple(String("<simple>"), cursor)
-
-        return Tuple(String("<unsupported>"), self._item_end(payload, at))
-
+def _set_result(mut response: RpcResponse, payload: List[UInt8]):
+    try:
+        response.result_value = decode_value(payload)
+        response.result = Optional(response.result_value.to_string())
+    except e:
+        response.decode_error = Optional("could not decode CBOR result: " + String(e))
+        response.result = Optional("<undecodable: " + String(e) + ">")
 
 
 def encode_none() -> List[UInt8]:

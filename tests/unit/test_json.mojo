@@ -85,7 +85,8 @@ def test_decode_response_ok():
     var resp = codec.decode_rpc_response(payload)
     assert_true(resp.is_ok())
     assert_equal(resp.id.value(), "7")
-    assert_equal(resp.result.value(), "[{\"x\":1}]")
+    assert_equal(resp.result.value(), "[{ x: 1 }]")
+    assert_equal(resp.value()[0]["x"].as_int(), 1)
 
 
 def test_decode_response_error():

@@ -6,6 +6,8 @@
 from std.collections import List, Optional
 
 from ..types import RpcErrorObject, RpcRequest, RpcResponse
+from ..value.value import Value
+from .value import decode_json_value
 
 
 fn _append_bytes(mut buf: List[UInt8], s: String):
@@ -123,13 +125,14 @@ struct JsonCodec(Copyable, Movable):
         keeps the raw `result` bytes and also stores them as text."""
         var response = RpcResponse(result_raw=payload.copy())
         if len(payload) == 0:
-            response.result = Optional(String("null"))
+            response.result = Optional(String("NULL"))
+            response.result_value = Value.null()
             return response^
 
         var s = String(unsafe_from_utf8=Span(payload))
         var i = _skip_ws(s, 0)
         if i >= len(s) or s[i:i + 1] != "{":
-            response.result = Optional(s)
+            _set_result(response, payload)
             return response^
         i += 1
 
@@ -157,7 +160,7 @@ struct JsonCodec(Copyable, Movable):
                 for k in range(value_start, value_end):
                     bytes.append(payload[k])
                 response.result_raw = bytes.copy()
-                response.result = Optional(value_text)
+                _set_result(response, bytes)
             elif key == "error":
                 response.error = _parse_error_object(s, value_start, value_end)
 
@@ -166,8 +169,17 @@ struct JsonCodec(Copyable, Movable):
                 i += 1
 
         if not response.result:
-            response.result = Optional(String("null"))
+            response.result = Optional(String("NONE"))
         return response^
+
+
+def _set_result(mut response: RpcResponse, payload: List[UInt8]):
+    try:
+        response.result_value = decode_json_value(payload)
+        response.result = Optional(response.result_value.to_string())
+    except e:
+        response.decode_error = Optional("could not decode JSON result: " + String(e))
+        response.result = Optional(String(unsafe_from_utf8=Span(payload)))
 
 
 # ----- shared parsing helpers ---------------------------------------------
