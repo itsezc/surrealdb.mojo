@@ -181,6 +181,12 @@ def test_parse_target():
     assert_equal(parse_target('person:u"550e8400-e29b-41d4-a716-446655440000"').record_key().kind, ValueKind.UUID)
     with assert_raises(contains="UUID"):
         _ = parse_target("person:u'not-a-uuid'")
+    # Generated keys are refused rather than read as the literal key.
+    for gen in ["ulid()", "uuid()", "rand()"]:
+        with assert_raises(contains="generated"):
+            _ = parse_target("temperature:" + gen)
+    # Like the server, an underscore makes a key a string, not a number.
+    assert_equal(parse_target("person:1_000").record_key().as_string(), "1_000")
     # Structured keys can't be given as text.
     with assert_raises(contains="RecordId"):
         _ = parse_target("weather:['London', '2025-02-14']")
