@@ -175,9 +175,10 @@ var resp = client.query_select(qb)
 ```
 
 Targets and JSON data (`content`, `merge`, `patch`, `replace`,
-`values`) are escaped. `fields`, `where_clause`, `order_by`, `fetch`
-and both arguments of `set_field` are inserted as written: never pass
-user input to them; use a query with bound variables instead.
+`values`) are escaped. `fields`, `where_clause`, `order_by`, `fetch`,
+both arguments of `set_field`, and the legacy `QueryBuilder`'s `select`,
+`where_clause` and `order_by` are inserted as written: never pass user
+input to them; use a query with bound variables instead.
 
 ## WebSocket, sessions and live queries
 

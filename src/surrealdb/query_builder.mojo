@@ -1,6 +1,6 @@
 # Builders for common statements. Targets are escaped and data is parsed
 # from JSON and re-rendered as escaped SurrealQL, so neither can inject
-# SurrealQL. Clause methods (`fields`, `where_clause`, `order_by`, `fetch`,
+# SurrealQL. Clause methods (`fields`, `select`, `where_clause`, `order_by`, `fetch`,
 # `set_field`) take raw SurrealQL by design: never build them from
 # untrusted input; bind values with `client.query(sql, vars)` instead.
 
