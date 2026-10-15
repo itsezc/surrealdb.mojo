@@ -1,6 +1,6 @@
 # surrealdb.mojo
 
-A Mojo SDK for SurrealDB v3 with CBOR and JSON-RPC over HTTP/HTTPS.
+A Mojo SDK for SurrealDB 3.x and 4.0 with CBOR and JSON-RPC over HTTP/HTTPS.
 The TLS layer is built on a thin OpenSSL FFI; the transport itself
 sits on a small libc-socket layer with no third-party Mojo
 dependencies.
@@ -443,6 +443,6 @@ scripts/          Integration runner
 ## Compatibility
 
 ```
-SurrealDB:  3.X
+SurrealDB:  >= 3.0.0, < 5.0.0 (tested on 3.x and the 4.0 nightly)
 Mojo:       >= 0.26.1.0, < 0.26.2.0
 ```
