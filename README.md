@@ -1,58 +1,42 @@
 # surrealdb.mojo
 
-A Mojo SDK for SurrealDB v3 with CBOR and JSON-RPC over HTTP/HTTPS.
-The TLS layer is built on a thin OpenSSL FFI; the transport itself
-sits on a small libc-socket layer with no third-party Mojo
-dependencies.
+> [!WARNING]
+> **Experimental.** This SDK talks to SurrealDB 3.x and 4.0 over HTTP and
+> WebSocket, and is tested against the latest 3.x release and the nightly
+> build. Its API will change without notice, it does not cover everything
+> the official SDKs do, and it is not supported for production use.
 
-## Features
+A Mojo SDK for SurrealDB with CBOR and JSON RPC over HTTP(S) and
+WebSocket. The transport sits on a small libc-socket layer with no
+third-party Mojo dependencies; TLS goes through a thin OpenSSL FFI.
 
-* CBOR-RPC (`application/cbor`) and JSON-RPC (`application/json`) over
-  the same `/rpc` endpoint. Pick the wire format with
-  `ConnectOptions.format = RpcFormat.CBOR | RpcFormat.JSON`.
-* All four transport schemes: `http://`, `https://`, `ws://`, `wss://`.
-  HTTP runs on a libc-socket layer with no third-party Mojo
-  dependencies. WebSocket is an RFC 6455 implementation on the same
-  socket layer. TLS for `https://` and `wss://` is backed by a thin
-  OpenSSL FFI with TLS 1.2 / 1.3 handshakes, SNI, and peer certificate
-  verification against the system root store by default. The
-  `tls_insecure` flag on `ConnectOptions` opts out for self-signed dev
-  fixtures.
-* Stateful WebSocket sessions, server-side transactions
-  (`begin_transaction()` / `txn.commit()` / `txn.cancel()`), and live
-  notification queueing (`pop_notification()`).
-* Pluggable engine model. `Engine` is a four-method trait
-  (`round_trip`, `close`, `is_connected`, `capabilities`); the SDK
-  ships `HttpTransport` and `WebSocketTransport`. Adding a custom
-  transport is a matter of implementing the trait and wiring it into
-  `ActiveEngine`.
-* `AsyncSurrealClient` and `SurrealClient` with `query`, `create`,
-  `update`, `upsert`, `delete`, `insert`, `select`, `merge`, `patch`,
-  and `call`. WebSocket clients also get `signin`, `authenticate`,
-  `invalidate`, `begin_transaction`, `commit_transaction`, and
-  `cancel_transaction`. HTTP clients get `transaction_multi(stmts)`
-  for atomic multi-statement transactions that fit in one request.
-* Query builders: `SelectBuilder`, `CreateBuilder`, `UpdateBuilder`,
-  `UpsertBuilder`, `DeleteBuilder`, `InsertBuilder`. The older
-  `QueryBuilder` is kept for backwards compatibility.
-* Basic and Bearer authentication via the `access_token` field on
-  `ConnectOptions`. WebSocket sessions can also authenticate via the
-  `signin` RPC.
-* CBOR encoders and decoders for the SurrealDB tagged value types:
-  `RecordId`, `Uuid`, `DateTime`, `Duration`, `Decimal`, the geometry
-  family, ranges, files, and sets.
-* Typed error hierarchy (`SurrealErrorKind`) covering connection,
-  protocol, RPC, query, auth, decode, engine, serialization, and
-  unsupported-feature failures.
-* Cross-platform: tested on macOS arm64, Linux x86_64, and Linux
-  aarch64. CI runs against `ubuntu-latest` and `macos-latest`.
+## What works
 
-## Roadmap
+* CBOR (default) and JSON RPC over `http://`, `https://`, `ws://` and
+  `wss://`. Pick the wire format with `ConnectOptions.format`.
+* A `Value` type for everything SurrealDB returns and accepts: none,
+  null, booleans, integers, floats, decimals, strings, bytes, durations,
+  datetimes, UUIDs, tables, record ids, ranges, files, geometries,
+  arrays, sets and objects. Results decode into `Value`; query
+  variables and record data are sent as `Value`s.
+* Queries with bound variables, and `create`, `select`, `update`,
+  `upsert`, `merge`, `patch`, `delete` and `insert`. Targets are escaped
+  and record data is bound as a variable, never spliced into the query.
+* Authentication: `signin`, `signup`, `authenticate` and `invalidate`,
+  plus a token or Basic credentials in `ConnectOptions.access_token`.
+  Over HTTP, where every request stands alone, the SDK resends the
+  token, namespace, database and variables (`set`/`unset`) with each
+  request.
+* WebSocket sessions (`new_session()`), live queries
+  (`live_query()`, `next_notification()`, `kill()`), and calls to
+  `DEFINE API` endpoints (`api()`).
+* Transactions, sent as a single `BEGIN ... COMMIT` query: either
+  `transaction_multi(statements)`, or a handle from
+  `begin_transaction()` that buffers statements until `commit()`.
 
-* A dedicated API for passing arbitrary CBOR bindings to `query()`.
-  Today only the default `"{}"` is supported, which the SDK encodes as
-  an empty CBOR map. JSON-RPC bindings accept raw JSON strings via
-  `bindings_json`.
+Not supported: the embedded engine and gRPC (both waiting on a shared C
+ABI), reconnecting after a dropped WebSocket, refresh tokens, and
+server-side transactions spanning several requests.
 
 ## Install
 
@@ -72,21 +56,13 @@ package path, or build it into a `.mojopkg`:
 pixi run check     # produces build/surrealdb.mojopkg
 ```
 
-### Supported platforms
-
-| Platform | Architecture | Status |
-|----------|--------------|--------|
-| macOS    | arm64        | tested |
-| Linux    | x86_64       | tested |
-| Linux    | aarch64      | tested |
-| Windows  | n/a          | use WSL2; Mojo has no native Windows toolchain |
-
-CI runs the build and full test matrix on both `ubuntu-latest` and
-`macos-latest` for every push.
+Mojo is published for Linux x86_64 and macOS arm64; on Windows, use
+WSL2. CI builds and runs the tests on `ubuntu-latest` and
+`macos-latest`.
 
 ## Quickstart
 
-Start a local SurrealDB (CLI or Docker, your choice):
+Start a local SurrealDB:
 
 ```bash
 surreal start --bind 127.0.0.1:8000 --user root --pass root memory
@@ -95,7 +71,7 @@ surreal start --bind 127.0.0.1:8000 --user root --pass root memory
 Then in a Mojo file:
 
 ```mojo
-from surrealdb import AsyncSurrealClient, ConnectOptions
+from surrealdb import AsyncSurrealClient, ConnectOptions, Value
 from std.collections import Optional
 
 
@@ -110,11 +86,17 @@ def main():
         ),
     )
 
-    var resp = client.query("RETURN 1 + 1;")
-    if resp.is_ok():
-        print("result:", resp.result.value() if resp.result else "null")
-    else:
-        print("error:", resp.error_message().value())
+    # A new server has no namespaces or databases.
+    _ = client.query("DEFINE NAMESPACE IF NOT EXISTS test; DEFINE DATABASE IF NOT EXISTS test;")
+
+    var vars = Value.object()
+    vars.put("name", String("Tobie"))
+    vars.put("age", 30)
+    # take(i) is the result of statement i; it raises if that statement
+    # failed.
+    var person = client.query("CREATE person CONTENT { name: $name, age: $age };", vars).take(0)
+    print(person[0]["name"].as_string())   # Tobie
+    print(person[0].to_string())           # SurrealQL text of the record
 ```
 
 Run it:
@@ -123,15 +105,136 @@ Run it:
 pixi run mojo run -I src yourfile.mojo
 ```
 
-## HTTPS
+## Values
 
-The SDK can talk to SurrealDB over TLS through OpenSSL. The TLS code
-sits behind a comptime gate so that `mojo run` invocations without
-HTTPS keep working with no OpenSSL on the system.
+`Value` holds any SurrealDB value. Build one with a constructor or an
+implicit conversion, read it with the `as_*` accessors (which raise on
+the wrong kind), and render it as SurrealQL with `to_string()`:
 
-To use HTTPS, build your program with `mojo build`, define the `HTTPS`
-flag, and link against `libssl` and `libcrypto` from the pixi
-environment:
+```mojo
+from surrealdb import Duration, RecordId, Uuid, Value, ValueKind
+
+var obj = Value.object()
+obj.put("id", Value(RecordId("person", "tobie")))
+obj.put("ttl", Value(Duration(90, 0)))
+obj.put("tags", Value.array())
+obj.put("owner", Value(Uuid.v4()))
+
+if obj["ttl"].kind == ValueKind.DURATION:
+    print(obj["ttl"].to_string())          # 1m30s
+```
+
+Over CBOR every type round-trips exactly. JSON has no type tags, so
+values come back as plain JSON types and SurrealDB-specific values are
+sent as text.
+
+## Running queries
+
+`query()` returns an `RpcResponse`. `take(i)` gives the result of
+statement `i` as a `Value` and raises with the server's message if the
+statement failed; `value()` gives the whole RPC result; a failed RPC
+raises from both.
+
+```mojo
+var resp = client.query("SELECT * FROM person WHERE age > $min;", vars)
+for person in resp.take(0).items():
+    print(person["name"].as_string())
+```
+
+The CRUD helpers take a target and data as `Value`s, or as text (a table
+or `table:id`, and JSON):
+
+```mojo
+_ = client.create(Value(RecordId("person", "chiru")), data)
+_ = client.select("person:chiru")
+_ = client.update("person:chiru", '{ "age": 31 }')
+_ = client.delete("person:chiru")
+_ = client.insert("person", '[{ "name": "Alice" }, { "name": "Bob" }]')
+```
+
+## Query builders
+
+`SelectBuilder`, `CreateBuilder`, `UpdateBuilder`, `UpsertBuilder`,
+`DeleteBuilder` and `InsertBuilder` build statements as text:
+
+```mojo
+var qb = client.select_builder("person")
+    .fields("id, name, age")
+    .where_clause("age >= 18")
+    .order_by("age DESC")
+    .limit(20)
+
+var resp = client.query_select(qb)
+```
+
+Targets and data are escaped, but `fields`, `where_clause` and
+`order_by` are inserted as written: never pass user input to them; use
+a query with bound variables instead.
+
+## WebSocket, sessions and live queries
+
+A `ws://` or `wss://` URL keeps one connection open. `signin` takes the
+credentials already encoded in the wire format:
+
+```mojo
+from surrealdb import AsyncSurrealClient, CborCodec, ConnectOptions, LiveAction
+from std.collections import Optional, List
+
+
+def main():
+    var client = AsyncSurrealClient()
+    _ = client.connect("ws://localhost:8000/rpc")
+
+    var codec = CborCodec()
+    var creds = List[Tuple[String, List[UInt8]]]()
+    creds.append(Tuple(String("user"), codec.encode_text("root")))
+    creds.append(Tuple(String("pass"), codec.encode_text("root")))
+    _ = client.signin(codec.encode_map(creds))
+    client.use("test", "test")
+
+    var id = client.live_query("person")
+    _ = client.query("CREATE person:alice SET age = 30;")
+
+    # Waits up to 5 seconds. Notifications that arrive while other calls
+    # wait for their responses are queued, not lost.
+    var n = client.next_notification(5000, Optional(id))
+    if n and n.value().action == LiveAction.CREATE:
+        print(n.value().record.to_string(), n.value().result.to_string())
+    client.kill(id)
+```
+
+There are no background threads: notifications are read from the
+socket when you call `next_notification()` (a negative timeout waits
+indefinitely, 0 only returns what has arrived) or `poll_notifications()`,
+or while another request waits for its response.
+
+`new_session()` starts another session on the same connection, with its
+own authentication, namespace, database and variables. Copies of a
+client and its session handles share one connection.
+
+## Transactions
+
+SurrealDB runs each `query` call in its own transaction, so a
+transaction has to be sent as one query. `transaction_multi` wraps a
+list of statements in `BEGIN TRANSACTION; ... COMMIT TRANSACTION;`:
+
+```mojo
+var stmts = List[String]()
+stmts.append("CREATE car:a SET wheels = 4;")
+stmts.append("CREATE car:b SET wheels = 4;")
+var resp = client.transaction_multi(stmts)
+```
+
+`begin_transaction()` returns a handle that buffers statements (and
+their variables) and sends them the same way on `commit()`; `cancel()`
+drops them. Nothing reaches the server before `commit()`, so results
+are only available from the response `commit()` returns.
+
+## HTTPS and WSS
+
+TLS sits behind a compile-time flag so that programs without it need no
+OpenSSL. Build with `-D HTTPS=1` and link `libssl` and `libcrypto` from
+the pixi environment:
 
 ```bash
 PIXI_ENV=$(pwd)/.pixi/envs/default
@@ -145,304 +248,92 @@ DYLD_LIBRARY_PATH=$PIXI_ENV/lib ./app  # macOS
 LD_LIBRARY_PATH=$PIXI_ENV/lib ./app    # Linux
 ```
 
-In the program itself the URL scheme is the only switch:
+Then use an `https://` or `wss://` URL. Certificates are checked against
+the system root store; `tls_insecure=True` on `ConnectOptions` turns
+that off for self-signed development certificates (never in
+production). Without `-D HTTPS=1`, those URLs raise `ConnectionError`
+naming the flags to add.
 
-```mojo
-from surrealdb import AsyncSurrealClient, ConnectOptions
-from std.collections import Optional
+## Authentication over HTTP
 
+`access_token` goes into the `Authorization` header. A value starting
+with `Bearer `, `Basic ` or `Digest ` is sent as is; anything else is
+taken for a JWT and sent as `Bearer <token>`. After `signin`, `signup`
+or `authenticate`, the client sends the new token instead, and `use()`
+changes the `Surreal-NS` and `Surreal-DB` headers.
 
-def main():
-    var client = AsyncSurrealClient()
-    _ = client.connect(
-        "https://db.example.com/rpc",
-        ConnectOptions(
-            namespace=Optional(String("prod")),
-            database=Optional(String("app")),
-            access_token=Optional(String("Bearer eyJhbGciOi...")),
-        ),
-    )
-    var resp = client.query("SELECT * FROM person LIMIT 5;")
-```
+## Wire format
 
-Certificates are validated against the system root store by default.
-For self-signed dev fixtures, set `tls_insecure=True` on
-`ConnectOptions`:
-
-```mojo
-ConnectOptions(
-    namespace=Optional(String("test")),
-    access_token=Optional(String("Basic cm9vdDpyb290")),
-    tls_insecure=True,  # never use in production
-)
-```
-
-If you try to use an `https://` URL without `-D HTTPS=1`, the SDK
-raises `ConnectionError` with the build flags you need.
-
-## Wire format: CBOR or JSON
-
-Both protocols use the same `/rpc` endpoint and the same SurrealDB RPC
-methods. The SDK ships codecs for both and picks one via
-`ConnectOptions.format`:
-
-```mojo
-from surrealdb import AsyncSurrealClient, ConnectOptions, RpcFormat
-from std.collections import Optional
-
-
-def main():
-    var client = AsyncSurrealClient()
-    _ = client.connect(
-        "http://localhost:8000/rpc",
-        ConnectOptions(
-            namespace=Optional(String("test")),
-            database=Optional(String("test")),
-            access_token=Optional(String("Basic cm9vdDpyb290")),
-            format=RpcFormat.JSON,  # or RpcFormat.CBOR (default)
-        ),
-    )
-    var resp = client.query("RETURN 1 + 1;")
-```
-
-Switching `format` swaps the `Content-Type` / `Accept` headers
-(`application/json` vs `application/cbor`) and the codec used to encode
-and decode the RPC envelope. Everything else stays the same.
-
-CBOR is the default because it is what the SurrealDB server uses
-internally and the most compact on the wire. JSON is useful when you
-want to eyeball traffic in DevTools, match the SurrealDB JavaScript v2
-SDK behaviour, or proxy through a JSON-only gateway.
+`ConnectOptions.format` is `RpcFormat.CBOR` (default) or
+`RpcFormat.JSON`. CBOR keeps every SurrealDB type intact. JSON is easier
+to read on the wire but loses the types, as described under
+[Values](#values).
 
 ## Engines
 
-The transport is pluggable. `Engine` is a four-method trait that lives
-in `surrealdb.transport.engine_trait`:
-
-```mojo
-trait Engine:
-    fn round_trip(mut self, payload: List[UInt8]) raises -> List[UInt8]:
-        ...
-    fn close(mut self):
-        ...
-    fn is_connected(self) -> Bool:
-        ...
-    fn capabilities(self) -> EngineCapabilities:
-        ...
-```
-
-The SDK ships two implementations:
-
-* `HttpTransport` (HTTP/1.1, plus HTTPS when built with `-D HTTPS=1`).
-* `WebSocketTransport` (currently stubbed; raises
-  `UnsupportedFeatureError` on `connect`).
-
-The client picks one based on the URL scheme via `ActiveEngine`, which
-is a tagged union that holds whichever engine is active. To add a new
-transport (a custom proxy, a unix-socket engine, a fake-server engine
-for tests), implement the trait, then extend `ActiveEngine` to carry
-the new kind and the matching `EngineCapabilities` set.
-
-`EngineCapabilities` is how engines declare which RPC features they
-support (live queries, server-side sessions, server-side transactions,
-the API endpoint). The client checks these flags before issuing
-requests, so an HTTP-only engine reports `live_queries=False` and the
-SDK raises `UnsupportedFeatureError` instead of sending a request the
-server would reject.
-
-## WebSocket and transactions
-
-WebSocket connections work the same way as HTTP from the caller side
-but unlock the stateful features SurrealDB offers: authenticated
-sessions, server-side transactions that span multiple requests, and
-live-query notifications delivered out-of-band.
-
-```mojo
-from surrealdb import AsyncSurrealClient, CborCodec, ConnectOptions
-from std.collections import Optional, List
-
-
-def main():
-    var client = AsyncSurrealClient()
-    _ = client.connect(
-        "ws://localhost:8000/rpc",
-        ConnectOptions(
-            namespace=Optional(String("test")),
-            database=Optional(String("test")),
-        ),
-    )
-
-    # Authenticate via the `signin` RPC. The credentials map is encoded
-    # as a CBOR object {"user": "root", "pass": "root"}.
-    var codec = CborCodec()
-    var pairs = List[Tuple[String, List[UInt8]]]()
-    pairs.append(Tuple(String("user"), codec.encode_text("root")))
-    pairs.append(Tuple(String("pass"), codec.encode_text("root")))
-    _ = client.signin(codec.encode_map(pairs))
-    client.use("test", "test")
-
-    # Session-based transaction: BEGIN, do work, COMMIT.
-    var txn = client.begin_transaction()
-    _ = txn.query("CREATE person:alice SET age = 30;")
-    _ = txn.query("CREATE person:bob   SET age = 31;")
-    txn.commit()
-```
-
-For HTTPS / WSS endpoints, build with the `-D HTTPS=1` flag described
-in the [HTTPS](#https) section. `wss://` URLs route through the same
-OpenSSL FFI as `https://`.
-
-For HTTP clients that don't have a stateful session, the SDK exposes
-`transaction_multi(stmts)`, which wraps the supplied statements in
-`BEGIN TRANSACTION;` / `COMMIT TRANSACTION;` and sends them as a
-single atomic query:
-
-```mojo
-var stmts = List[String]()
-stmts.append("CREATE car:a SET wheels = 4;")
-stmts.append("CREATE car:b SET wheels = 4;")
-var resp = client.transaction_multi(stmts)
-```
-
-Live query notifications arrive on the WebSocket out of band. The
-transport queues them as they come in; pull them out with
-`pop_notification(query_id)` (filter by id) or
-`pop_any_notification()` (FIFO across all queries).
-
-## Authentication
-
-The HTTP transport puts whatever you pass in `access_token` into the
-`Authorization` header. If the value already starts with `Bearer `,
-`Basic `, or `Digest `, it's passed through verbatim. Otherwise the SDK
-assumes it's a raw JWT and prepends `Bearer `.
-
-```mojo
-# Basic auth (root user, dev fixtures)
-ConnectOptions(access_token=Optional(String("Basic cm9vdDpyb290")))
-
-# JWT from a previous signin()
-ConnectOptions(access_token=Optional(String("Bearer eyJhbGciOi...")))
-```
-
-The `Surreal-NS` and `Surreal-DB` headers are sent automatically when
-`namespace` and `database` are set on `ConnectOptions`.
-
-## Running queries
-
-`AsyncSurrealClient.query()` returns an `RpcResponse`:
-
-```mojo
-var resp = client.query("SELECT * FROM person WHERE age > 18;")
-
-if resp.is_ok():
-    # CBOR-decoded text representation for convenience
-    if resp.result:
-        print(resp.result.value())
-    # Raw CBOR bytes if you need them
-    print("bytes:", len(resp.result_raw))
-else:
-    print("code:", resp.error_code().value())
-    print("message:", resp.error_message().value())
-```
-
-Convenience methods that wrap common statements:
-
-```mojo
-client.create("person", '{ "name": "Chiru", "age": 30 }')
-client.select("person:chiru")
-client.update("person:chiru", '{ "age": 31 }')
-client.delete("person:chiru")
-client.insert("person", '[{ "name": "Alice" }, { "name": "Bob" }]')
-```
-
-## Query builders
-
-Each builder is `Copyable` and `Movable`, so you can chain calls or pass
-them around:
-
-```mojo
-var qb = client.select_builder("person")
-    .fields("id, name, age")
-    .where_clause("age >= 18")
-    .order_by("age DESC")
-    .limit(20)
-
-var resp = client.query_select(qb)
-```
-
-Available builders: `SelectBuilder`, `CreateBuilder`, `UpdateBuilder`,
-`UpsertBuilder`, `DeleteBuilder`, `InsertBuilder`. The older
-`QueryBuilder` is kept for backwards compatibility.
-
-## Blocking client
-
-`SurrealClient` is a thin synchronous wrapper around
-`AsyncSurrealClient` with the same surface:
-
-```mojo
-from surrealdb import SurrealClient
-
-def main():
-    var client = SurrealClient()
-    _ = client.connect("http://localhost:8000/rpc")
-    client.use("test", "test")
-    var resp = client.query("SELECT * FROM person;")
-```
+`ActiveEngine` holds the engine for the URL scheme: `HttpTransport` or
+`WebSocketTransport`. Each reports `EngineCapabilities`, and the client
+raises `UnsupportedFeatureError` rather than sending a request the
+engine can't serve, such as a live query over HTTP. A new engine
+implements the `Engine` trait in `surrealdb.transport.engine_trait` and
+is added to `ActiveEngine`.
 
 ## Errors
 
-All transport and protocol failures raise Mojo `Error` values whose
-messages carry a typed prefix from `SurrealErrorKind`:
+Failures raise Mojo `Error`s whose message starts with a kind from
+`SurrealErrorKind`:
 
 ```
 ConnectionError(-1): tcp connect failed to localhost:8000
-ProtocolError(-1): http response has no header terminator
-UnsupportedFeatureError(-1): websocket transport is not available in v1; use the http engine
+RpcError(-1): There was a problem with the database: ... (code -32000)
 ```
 
-The kinds live in `surrealdb.errors.SurrealErrorKind` and the helper
-functions (`fail_connection`, `fail_protocol`, etc.) are exported in
-case you want to raise SDK-shaped errors from your own code.
+The `fail_*` helpers in `surrealdb.errors` raise errors of the same
+shape.
 
 ## Development
 
 ```bash
-pixi run check                    # build and produce build/surrealdb.mojopkg
+pixi run check                    # build build/surrealdb.mojopkg
 pixi run test-unit                # unit tests
-pixi run test-integration         # HTTP integration tests against a local SurrealDB
-pixi run test-integration-https   # HTTPS integration tests with a self-signed cert
+pixi run test-integration         # HTTP and WebSocket tests against a local SurrealDB
+pixi run test-integration-https   # HTTPS tests with a self-signed certificate
 pixi run bench                    # CBOR benchmark
 pixi run fmt                      # mojo format
 ```
 
-`scripts/run_integration.sh` uses a local `surreal` CLI if one is on
-your `PATH`, and falls back to the Docker Compose fixture otherwise.
-`scripts/run_integration_https.sh` generates a fresh self-signed
-certificate, boots SurrealDB with `--web-crt`/`--web-key`, builds the
-HTTPS test binary against OpenSSL from the pixi environment, and runs
-it against `https://127.0.0.1:8443`.
+`scripts/run_integration.sh` starts the `surreal` binary named by
+`$SURREAL_BIN` (or on your `PATH`) on `$SURREAL_PORT` (default 8000),
+and falls back to the Docker Compose fixture (`$SURREAL_IMAGE`)
+otherwise. To run the tests against a server that is already running,
+set `SURREAL_HOST`:
+
+```bash
+SURREAL_HOST=127.0.0.1:8000 pixi run mojo run -I src tests/integration/test_http_ws.mojo
+```
 
 ## Repository layout
 
 ```
 src/surrealdb/
-  client/         AsyncSurrealClient, SurrealClient, session/txn handles
-  transport/      HTTP engine, libc socket layer, WS stub
-  cbor/           Codec, value encoder, value decoder, tag constants
-  rpc/            RpcMethod constants, RequestBuilder
-  value/          Tagged value types (RecordId, Uuid, DateTime, geometry, ...)
+  client/         AsyncSurrealClient, SurrealClient, session and transaction handles
+  transport/      HTTP and WebSocket engines, socket and TLS layers
+  cbor/           CBOR codec and Value encoding
+  json/           JSON codec and Value encoding
+  value/          Value and the SurrealDB value types
+  live/           Live query notifications
+  rpc/            RPC method names and request builder
   errors.mojo     Error kinds and raise helpers
-  events.mojo     EventLog for diagnostic events
   query_builder.mojo
-  types.mojo      ClientOptions, ConnectOptions, RpcRequest, RpcResponse
+  types.mojo      ConnectOptions, RpcRequest, RpcResponse
 tests/unit/       Unit tests
-tests/integration/  End-to-end tests against a live SurrealDB
-scripts/          Integration runner
+tests/integration/  Tests against a running SurrealDB
+scripts/          Integration runners
 ```
 
 ## Compatibility
 
 ```
-SurrealDB:  3.X
+SurrealDB:  >= 3.0.0, < 5.0.0 (tested: 3.3.4 and nightly)
 Mojo:       >= 0.26.1.0, < 0.26.2.0
 ```

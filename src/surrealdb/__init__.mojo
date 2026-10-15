@@ -1,3 +1,7 @@
+"""Experimental SurrealDB SDK for Mojo: HTTP and WebSocket, CBOR and JSON,
+against SurrealDB 3.x and 4.0. The API may change without notice."""
+
+
 from .client import (
     AsyncSessionHandle,
     AsyncSurrealClient,
