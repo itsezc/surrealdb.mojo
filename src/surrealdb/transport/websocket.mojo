@@ -61,10 +61,12 @@ struct WebSocketTransport(Copyable, Movable):
     var tls_ctx: Int
     var tls_insecure: Bool
     var connected: Bool
+    # Set once the connection has been open. A transport is never reopened:
+    # a new socket would have none of the session's namespace, database or
+    # authentication, so the client must connect() again instead.
+    var opened: Bool
     var pending_notifications: List[LiveNotification]
     var receive_buffer: List[UInt8]
-    # Random bytes for frame masks, refilled from the OS as they run out.
-    var mask_pool: List[UInt8]
 
     def __init__(
         out self,
@@ -79,9 +81,9 @@ struct WebSocketTransport(Copyable, Movable):
         self.tls_ctx = 0
         self.tls_insecure = tls_insecure
         self.connected = False
+        self.opened = False
         self.pending_notifications = List[LiveNotification]()
         self.receive_buffer = List[UInt8]()
-        self.mask_pool = List[UInt8]()
 
     # ----- engine API ----------------------------------------------------
 
@@ -143,17 +145,25 @@ struct WebSocketTransport(Copyable, Movable):
             port = UInt16(p)
 
         self.fd = tcp_connect_fd(host, port, timeout_seconds=30)
-        if is_tls:
-            @parameter
-            if https_built():
-                var pair = tls_open_session(host, self.fd, self.tls_insecure)
-                self.tls_ctx = pair[0]
-                self.tls_ssl = pair[1]
-        self._handshake(host, port, path)
+        try:
+            if is_tls:
+                @parameter
+                if https_built():
+                    var pair = tls_open_session(host, self.fd, self.tls_insecure)
+                    self.tls_ctx = pair[0]
+                    self.tls_ssl = pair[1]
+            self._handshake(host, port, path)
+        except e:
+            # Don't leak the socket (or TLS session) when a retry follows.
+            self._drop_connection()
+            raise e^
         self.connected = True
+        self.opened = True
 
     def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
         if not self.connected:
+            if self.opened:
+                fail_connection("websocket connection is closed; connect the client again")
             self.connect()
 
         var request_id = self._peek_request_id(payload)
@@ -229,7 +239,8 @@ struct WebSocketTransport(Copyable, Movable):
             var wait_ms = -1
             if timeout_ms >= 0:
                 var now = perf_counter_ns()
-                wait_ms = 0 if now >= deadline else Int((deadline - now) // 1_000_000)
+                # Round up, so a wait never ends before the deadline.
+                wait_ms = 0 if now >= deadline else Int((deadline - now + 999_999) // 1_000_000)
             if not self._wait_readable(wait_ms):
                 return None
             self._read_more()
@@ -243,12 +254,20 @@ struct WebSocketTransport(Copyable, Movable):
     # ----- internals -----------------------------------------------------
 
     def _next_mask(mut self) -> List[UInt8]:
-        if len(self.mask_pool) < 4:
-            self.mask_pool = random_bytes(1024)
-        var mask = List[UInt8](capacity=4)
-        for _ in range(4):
-            mask.append(self.mask_pool.pop())
-        return mask^
+        # Straight from the OS for every frame: a pool kept on the struct
+        # would be duplicated by copies of the transport, which share the
+        # socket, and so reuse masks.
+        return random_bytes(4)
+
+    def _drop_connection(mut self):
+        self.connected = False
+        if self.tls_ssl != 0:
+            tls_close_session(self.tls_ssl, self.tls_ctx)
+            self.tls_ssl = 0
+            self.tls_ctx = 0
+        tcp_close(self.fd)
+        self.fd = Int32(-1)
+        self.receive_buffer = List[UInt8]()
 
     def _raw_write(mut self, data: Span[UInt8]):
         @parameter
@@ -355,17 +374,6 @@ struct WebSocketTransport(Copyable, Movable):
             self._drop_connection()
             fail_connection("websocket peer sent close frame")
         return opcode == OPCODE_BINARY or opcode == OPCODE_TEXT
-
-    def _drop_connection(mut self):
-        self.connected = False
-        if self.tls_ssl != 0:
-            tls_close_session(self.tls_ssl, self.tls_ctx)
-            self.tls_ssl = 0
-            self.tls_ctx = 0
-        tcp_close(self.fd)
-        self.fd = Int32(-1)
-
-    # ----- envelope inspection (format-aware) ---------------------------
 
     def _peek_request_id(self, payload: List[UInt8]) -> String:
         # The SDK writes `id` first; the parser is non-tolerant by design.

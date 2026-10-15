@@ -103,16 +103,23 @@ def test_mask_must_be_4_bytes():
 
 
 def test_frame_masks_are_random():
-    """Every frame used the mask 12 34 56 78."""
+    """Every frame used the mask 12 34 56 78. Copies of a transport must not
+    hand out the same masks either."""
     var ws = WebSocketTransport("ws://127.0.0.1:9/rpc")
     var a = ws._next_mask()
+    var copy = ws.copy()
     var b = ws._next_mask()
-    var c = ws._next_mask()
-    var same = True
+    var c = copy._next_mask()
+    assert_false(_same(a, b))
+    # With a pool on the struct, the copy handed out the original's next mask.
+    assert_false(_same(b, c))
+
+
+fn _same(x: List[UInt8], y: List[UInt8]) -> Bool:
     for i in range(4):
-        if a[i] != b[i] or b[i] != c[i]:
-            same = False
-    assert_false(same)
+        if x[i] != y[i]:
+            return False
+    return True
 
 
 def _hex(b: List[UInt8]) -> String:
@@ -172,6 +179,20 @@ def test_handshake_rejects_bad_responses():
         )
     with assert_raises(contains="subprotocol"):
         check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol="json"), _KEY, "cbor")
+    # "upgrade" must be a token of Connection, not a substring.
+    with assert_raises(contains="Upgrade"):
+        check_handshake_response(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: notupgrade\r\n"
+            + "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+            _KEY,
+            "cbor",
+        )
+    check_handshake_response(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n"
+        + "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+        _KEY,
+        "cbor",
+    )
     with assert_raises(contains="Upgrade"):
         check_handshake_response(
             "HTTP/1.1 101 Switching Protocols\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",

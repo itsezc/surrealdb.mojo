@@ -65,6 +65,13 @@ def test_encode_uuid_rejects_malformed():
     var enc = CborValueEncoder()
     with assert_raises():
         _ = enc.encode_uuid(Uuid("not-a-uuid"))
+    # 32 hex digits, but hyphens in the wrong places.
+    with assert_raises():
+        _ = enc.encode_uuid(Uuid("550e8400e29b41d4a716446655440000-"))
+    with assert_raises():
+        _ = enc.encode_uuid(Uuid("550e840-0e29b-41d4-a716-446655440000"))
+    # The bare 32-digit form is still accepted.
+    assert_equal(len(enc.encode_uuid(Uuid("550e8400e29b41d4a716446655440000"))), 19)
 
 
 def test_encode_duration_uses_tag_14():
