@@ -112,6 +112,9 @@ def test_query_rejects_bad_bindings():
     var builder = RequestBuilder()
     with assert_raises(contains="not valid JSON"):
         _ = builder.query("RETURN $x;", "{x: 5")
+    # A raw newline inside a JSON string is not valid JSON.
+    with assert_raises(contains="not valid JSON"):
+        _ = builder.query("RETURN $x;", '{"x":"a\nb"}')
     with assert_raises(contains="must be a JSON object"):
         _ = builder.query("RETURN $x;", "[1]")
     with assert_raises(contains="must be an object"):

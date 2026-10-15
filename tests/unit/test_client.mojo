@@ -1,5 +1,6 @@
 from std.testing import TestSuite, assert_false, assert_true
 
+from surrealdb.transport.websocket import WebSocketTransport
 from surrealdb import AsyncSurrealClient, SurrealClient, Uuid
 
 
@@ -39,6 +40,20 @@ def test_session_ids_are_random_uuids():
     assert_true(len(a.value) == 36)
     assert_true(a.value[14:15] == "4")  # version nibble
     _ = a.to_bytes()  # parses as a UUID
+
+
+
+def test_json_error_is_a_top_level_key():
+    """A JSON notification whose record has an `error` field was taken for
+    the in-flight request's error response."""
+    var ws = WebSocketTransport("ws://127.0.0.1:9/rpc", format="json")
+    var notification = String(
+        '{"result":{"id":"01890a5d-ac96-774b-bcce-b302099a8057","action":"CREATE",'
+        + '"record":"t:a","result":{"error":"x"}}}'
+    )
+    assert_true(ws._queue_if_notification(List[UInt8](notification.as_bytes())))
+    var error = String('{"error":{"code":-32000,"message":"boom"}}')
+    assert_false(ws._queue_if_notification(List[UInt8](error.as_bytes())))
 
 
 def main():

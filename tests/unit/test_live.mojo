@@ -80,5 +80,18 @@ def test_notifications_are_queued_and_filtered():
     assert_false(ws.next_notification(0).__bool__())
 
 
+
+def test_a_dropped_connection_is_not_silently_reopened():
+    """After the peer went away, the next request opened a new socket with
+    none of the session's namespace, database or authentication."""
+    var ws = WebSocketTransport("ws://127.0.0.1:9/rpc")
+    ws.opened = True
+    ws.receive_buffer.append(UInt8(0x82))
+    ws._drop_connection()
+    assert_equal(len(ws.receive_buffer), 0)
+    with assert_raises(contains="connect the client again"):
+        _ = ws.round_trip(List[UInt8]())
+
+
 def main():
     TestSuite.discover_tests[__functions_in_module()]().run()
