@@ -168,7 +168,11 @@ struct _Parser:
                     self.expect(0x5C)
                     self.expect(0x75)
                     var low = self.hex4()
+                    if low < 0xDC00 or low > 0xDFFF:
+                        raise Error("JSON: invalid surrogate pair at offset " + String(self.pos))
                     cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00)
+                elif cp >= 0xDC00 and cp <= 0xDFFF:
+                    raise Error("JSON: unpaired surrogate at offset " + String(self.pos))
                 _append_utf8(cp, out)
             else:
                 raise Error("JSON: bad escape at offset " + String(self.pos))

@@ -213,6 +213,28 @@ def test_object_equality_ignores_field_order():
     assert_false(a == c)
 
 
+def test_set_and_range_equality():
+    # Set members carry no order.
+    var ab = List[Value]()
+    ab.append(Value(1))
+    ab.append(Value(2))
+    var ba = List[Value]()
+    ba.append(Value(2))
+    ba.append(Value(1))
+    assert_true(Value.set(ab.copy()) == Value.set(ba.copy()))
+    var ac = List[Value]()
+    ac.append(Value(1))
+    ac.append(Value(3))
+    assert_false(Value.set(ab.copy()) == Value.set(ac.copy()))
+    # Arrays keep their order.
+    assert_false(Value.array(ab.copy()) == Value.array(ba.copy()))
+    # The value beside an unbounded end is ignored.
+    var r1 = Value.range(Value(123), RangeBound.UNBOUNDED, Value(5), RangeBound.INCLUDED)
+    var r2 = Value.range(Value.none(), RangeBound.UNBOUNDED, Value(5), RangeBound.INCLUDED)
+    assert_true(r1 == r2)
+    assert_true(decode_value(encode_value(r1)) == r2)
+
+
 def test_accessors_check_kind():
     var v = Value(String("x"))
     with assert_raises():
@@ -288,6 +310,9 @@ def test_datetime_text():
     assert_equal(parse_datetime("2024-02-29T23:59:59-23:59").nanos, 0)
     with assert_raises():
         _ = parse_datetime("2024-02-29T12:00:00+01x00")
+    # A '.' needs at least one digit after it.
+    with assert_raises(contains="digits"):
+        _ = parse_datetime("2024-01-01T00:00:00.Z")
 
 
 # ----- JSON ---------------------------------------------------------------
