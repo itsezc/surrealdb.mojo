@@ -18,7 +18,8 @@ def parse_target(thing: String) -> Value:
     the key in ⟨⟩), with `\\` escapes. A key of digits in the signed 64-bit
     range is an int key and any other bare key a string key. Array, object
     and range keys are refused: pass a typed `RecordId` Value for those.
-    A `u'...'` key is a UUID."""
+    A `u'...'` key is a UUID; generated keys (`ulid()`, `uuid()`,
+    `rand()`) are refused."""
     var table: String
     var rest: String
     if thing.startswith("`"):
@@ -61,6 +62,11 @@ def parse_target(thing: String) -> Value:
         except:
             fail_serialization("invalid UUID key in '" + thing + "'")
         return Value.record_id(table, Value(uuid))
+    if key == "ulid()" or key == "uuid()" or key == "rand()":
+        fail_serialization(
+            "generated record keys ('" + thing + "') aren't supported as targets; pass"
+            " the table alone for a random id, or write the statement with query()"
+        )
     if key.startswith("[") or key.startswith("{") or key.find("..") >= 0:
         fail_serialization(
             "array, object and range record keys can't be given as text ('" + thing

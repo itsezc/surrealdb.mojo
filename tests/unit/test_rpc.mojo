@@ -1,6 +1,7 @@
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from std.collections import List, Optional
 
+from surrealdb.client.core import AsyncSurrealClient
 from surrealdb.rpc import RequestBuilder
 from surrealdb.cbor import CborCodec, decode_value
 from surrealdb.value import Duration, Value, ValueKind
@@ -138,6 +139,21 @@ def test_query_rejects_bad_bindings():
         _ = builder.query("RETURN $x;", "[1]")
     with assert_raises(contains="must be an object"):
         _ = builder.query("RETURN $x;", Value.array())
+
+
+def test_variables_need_a_connection_and_plain_json():
+    var client = AsyncSurrealClient()
+    # Closed: the value would be dropped by the next connect().
+    with assert_raises(contains="not connected"):
+        client.set_int("n", 1)
+    with assert_raises(contains="not connected"):
+        client.unset("n")
+    # Over JSON, a typed value is refused as it is for query variables.
+    client._s[].format = "json"
+    with assert_raises(contains="CBOR"):
+        client.set("d", Value(Duration(90, 0)))
+    with assert_raises(contains="CBOR"):
+        client.set("n", Value.none())
 
 
 def main():
