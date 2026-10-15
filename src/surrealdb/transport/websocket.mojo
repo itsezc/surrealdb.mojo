@@ -65,8 +65,6 @@ struct WebSocketTransport(Copyable, Movable):
     var connected: Bool
     var pending_notifications: List[LiveNotificationRaw]
     var receive_buffer: List[UInt8]
-    # Random bytes for frame masks, refilled from the OS as they run out.
-    var mask_pool: List[UInt8]
 
     def __init__(
         out self,
@@ -83,7 +81,6 @@ struct WebSocketTransport(Copyable, Movable):
         self.connected = False
         self.pending_notifications = List[LiveNotificationRaw]()
         self.receive_buffer = List[UInt8]()
-        self.mask_pool = List[UInt8]()
 
     # ----- engine API ----------------------------------------------------
 
@@ -145,13 +142,18 @@ struct WebSocketTransport(Copyable, Movable):
             port = UInt16(p)
 
         self.fd = tcp_connect_fd(host, port, timeout_seconds=30)
-        if is_tls:
-            @parameter
-            if https_built():
-                var pair = tls_open_session(host, self.fd, self.tls_insecure)
-                self.tls_ctx = pair[0]
-                self.tls_ssl = pair[1]
-        self._handshake(host, port, path)
+        try:
+            if is_tls:
+                @parameter
+                if https_built():
+                    var pair = tls_open_session(host, self.fd, self.tls_insecure)
+                    self.tls_ctx = pair[0]
+                    self.tls_ssl = pair[1]
+            self._handshake(host, port, path)
+        except e:
+            # Don't leak the socket (or TLS session) when a retry follows.
+            self._drop_connection()
+            raise e^
         self.connected = True
 
     def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
@@ -247,12 +249,20 @@ struct WebSocketTransport(Copyable, Movable):
     # ----- internals -----------------------------------------------------
 
     def _next_mask(mut self) -> List[UInt8]:
-        if len(self.mask_pool) < 4:
-            self.mask_pool = random_bytes(1024)
-        var mask = List[UInt8](capacity=4)
-        for _ in range(4):
-            mask.append(self.mask_pool.pop())
-        return mask^
+        # Straight from the OS for every frame: a pool kept on the struct
+        # would be duplicated by copies of the transport, which share the
+        # socket, and so reuse masks.
+        return random_bytes(4)
+
+    def _drop_connection(mut self):
+        self.connected = False
+        if self.tls_ssl != 0:
+            tls_close_session(self.tls_ssl, self.tls_ctx)
+            self.tls_ssl = 0
+            self.tls_ctx = 0
+        tcp_close(self.fd)
+        self.fd = Int32(-1)
+        self.receive_buffer = List[UInt8]()
 
     def _raw_write(mut self, data: Span[UInt8]):
         @parameter
