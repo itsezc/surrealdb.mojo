@@ -181,6 +181,23 @@ def test_duration_parse_units():
         _ = Duration.parse("10x")
     with assert_raises():
         _ = Duration.parse("")
+    # Large sub-second counts are normalised before they can overflow.
+    assert_equal(Duration.parse("10000000000000ms").seconds, 10_000_000_000)
+    assert_equal(Duration.parse("10000000000000ms").nanos, 0)
+    with assert_raises(contains="out of range"):
+        _ = Duration.parse("99999999999999999999s")
+    with assert_raises(contains="out of range"):
+        _ = Duration.parse("9999999999999999y")
+
+
+def test_tag_14_rejects_non_integers():
+    var decoder = CborValueDecoder()
+    # tag(14) [true]
+    with assert_raises():
+        _ = decoder.to_duration(decoder.decode(_bytes(0xCE, 0x81, 0xF5)))
+    # tag(14) ["5"]
+    with assert_raises():
+        _ = decoder.to_duration(decoder.decode(_bytes(0xCE, 0x81, 0x61, 0x35)))
 
 
 def test_decoded_value_to_string_null():
