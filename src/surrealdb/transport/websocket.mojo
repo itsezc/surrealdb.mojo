@@ -261,7 +261,13 @@ struct WebSocketTransport(Copyable, Movable):
                     wait_ms = Int((deadline - now + 999_999) // 1_000_000)
             if not self._wait_readable(wait_ms):
                 return None
-            self._read_more(max(wait_ms, 1) if timeout_ms >= 0 else -1)
+            var read_ms = -1
+            if timeout_ms >= 0:
+                # The poll may have used most of the time left; a wss read
+                # gets only what remains.
+                var now = perf_counter_ns()
+                read_ms = 1 if now >= deadline else Int((deadline - now + 999_999) // 1_000_000)
+            self._read_more(read_ms)
 
     def take_notifications(mut self) -> List[LiveNotification]:
         """Every notification that has arrived, after one read of the
