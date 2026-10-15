@@ -188,7 +188,7 @@ def test_handshake_rejects_bad_responses():
             "cbor",
         )
     check_handshake_response(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket, foo\r\nConnection: keep-alive, Upgrade\r\n"
         + "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
         _KEY,
         "cbor",

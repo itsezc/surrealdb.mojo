@@ -143,7 +143,12 @@ def check_handshake_response(head: String, key: String, protocol: String):
     for token in connection.split(","):
         if String(token).strip() == "upgrade":
             has_upgrade = True
-    if upgrade != "websocket" or not has_upgrade:
+    # Upgrade is a comma-separated protocol list that must include websocket.
+    var has_websocket = False
+    for protocol_token in upgrade.split(","):
+        if String(protocol_token).strip() == "websocket":
+            has_websocket = True
+    if not has_websocket or not has_upgrade:
         raise Error("websocket handshake: missing Upgrade/Connection headers")
     if accept != websocket_accept(key):
         raise Error("websocket handshake: Sec-WebSocket-Accept does not match the key")
