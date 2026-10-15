@@ -560,6 +560,38 @@ def test_http_auth_and_use_stick():
     assert_true(not _raises(client, "INFO FOR ROOT;"))
 
 
+def test_http_scope_follows_signin_and_failed_use():
+    """A database user's signin didn't move the HTTP scope to its
+    database, and a rejected `use` kept sending the rejected scope."""
+    var root = _http_client_root()
+    _ = root.query("DEFINE DATABASE IF NOT EXISTS other;").take(0)
+    root.use("test", "other")
+    _ = root.query("DEFINE USER OVERWRITE scoped ON DATABASE PASSWORD 'pw' ROLES EDITOR;").take(0)
+
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        _http_url(),
+        ConnectOptions(namespace=Optional(String("test")), database=Optional(String("test"))),
+    )
+    var codec = CborCodec()
+    var pairs = List[Tuple[String, List[UInt8]]]()
+    pairs.append(Tuple(String("NS"), codec.encode_text("test")))
+    pairs.append(Tuple(String("DB"), codec.encode_text("other")))
+    pairs.append(Tuple(String("user"), codec.encode_text("scoped")))
+    pairs.append(Tuple(String("pass"), codec.encode_text("pw")))
+    assert_true(client.signin(codec.encode_map(pairs)).is_ok())
+    assert_true(client.query("RETURN session::db();").take(0).as_string() == "other")
+    # A database user can't move to another database; the scope that
+    # works is kept.
+    var raised = False
+    try:
+        client.use("test", "test")
+    except:
+        raised = True
+    assert_true(raised)
+    assert_true(client.query("RETURN session::db();").take(0).as_string() == "other")
+
+
 def test_http_variables_stick():
     var client = _http_client_root()
     client.set("greeting", Value(String("hello")))
