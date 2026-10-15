@@ -263,6 +263,18 @@ struct WebSocketTransport(Copyable, Movable):
                 return None
             self._read_more(max(wait_ms, 1) if timeout_ms >= 0 else -1)
 
+    def take_notifications(mut self) -> List[LiveNotification]:
+        """Every notification that has arrived, after one read of the
+        socket within next_notification(0)'s bounds; a stream that keeps
+        arriving is left for the next call."""
+        if self.connected:
+            # No notification has an empty query id, so this reads and
+            # queues without returning one.
+            _ = self.next_notification(0, Optional(String("")))
+        var out = self.pending_notifications^
+        self.pending_notifications = List[LiveNotification]()
+        return out^
+
     def _pop_notification(mut self, query_id: Optional[String]) -> Optional[LiveNotification]:
         for i in range(len(self.pending_notifications)):
             if not query_id or self.pending_notifications[i].query_id == query_id.value():

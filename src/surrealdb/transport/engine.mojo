@@ -81,3 +81,8 @@ struct ActiveEngine(Copyable, Movable):
         if self.kind != EngineType.WEBSOCKET or not self.websocket:
             return None
         return self.websocket.value().next_notification(timeout_ms, query_id)
+
+    def take_notifications(mut self) -> List[LiveNotification]:
+        if self.kind != EngineType.WEBSOCKET or not self.websocket:
+            return List[LiveNotification]()
+        return self.websocket.value().take_notifications()

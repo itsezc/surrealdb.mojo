@@ -664,13 +664,13 @@ struct AsyncSurrealClient(Copyable, Movable):
         return self._s[].active_engine.value().next_notification(timeout_ms, query_id)
 
     def poll_notifications(mut self) -> List[LiveNotification]:
-        """Every notification that has already arrived, without waiting."""
-        var out = List[LiveNotification]()
-        while True:
-            var notif = self.next_notification(0)
-            if not notif:
-                return out^
-            out.append(notif.value().copy())
+        """Every notification that has already arrived, without waiting.
+        Returns once what was there is taken, even while more streams in."""
+        if not self.capabilities().live_queries:
+            fail_unsupported_feature("live queries are not supported by this engine")
+        if not self._s[].active_engine:
+            return List[LiveNotification]()
+        return self._s[].active_engine.value().take_notifications()
 
     # --- Sessions ---
 
