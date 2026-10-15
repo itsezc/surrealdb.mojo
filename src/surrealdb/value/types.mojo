@@ -114,7 +114,10 @@ struct Duration(Copyable, Movable):
             var start = i
             var amount = 0
             while i < n and Int(bytes[i]) >= 0x30 and Int(bytes[i]) <= 0x39:
-                amount = amount * 10 + (Int(bytes[i]) - 0x30)
+                var digit = Int(bytes[i]) - 0x30
+                if amount > (Int.MAX - digit) // 10:
+                    raise Error("duration out of range: " + text)
+                amount = amount * 10 + digit
                 i += 1
             if i == start:
                 raise Error("invalid duration: " + text)
@@ -122,26 +125,41 @@ struct Duration(Copyable, Movable):
             while i < n and not (Int(bytes[i]) >= 0x30 and Int(bytes[i]) <= 0x39):
                 i += 1
             var unit = String(text[unit_start:i])
+            # Sub-second units are split into whole seconds and a remainder
+            # first, so a large count can't overflow as nanoseconds.
+            var per_second = 0
+            var multiplier = 0
             if unit == "ns":
-                nanos += amount
+                per_second = NANOS
             elif unit == "us" or unit == "µs":
-                nanos += amount * 1_000
+                per_second = 1_000_000
             elif unit == "ms":
-                nanos += amount * 1_000_000
+                per_second = 1_000
             elif unit == "s":
-                seconds += amount
+                multiplier = 1
             elif unit == "m":
-                seconds += amount * 60
+                multiplier = 60
             elif unit == "h":
-                seconds += amount * 3_600
+                multiplier = 3_600
             elif unit == "d":
-                seconds += amount * 86_400
+                multiplier = 86_400
             elif unit == "w":
-                seconds += amount * 604_800
+                multiplier = 604_800
             elif unit == "y":
-                seconds += amount * 31_536_000
+                multiplier = 31_536_000
             else:
                 raise Error("invalid duration unit '" + unit + "' in " + text)
+            var add: Int
+            if per_second > 0:
+                add = amount // per_second
+                nanos += (amount % per_second) * (NANOS // per_second)
+            else:
+                if amount > Int.MAX // multiplier:
+                    raise Error("duration out of range: " + text)
+                add = amount * multiplier
+            if seconds > Int.MAX - add:
+                raise Error("duration out of range: " + text)
+            seconds += add
         seconds += nanos // NANOS
         nanos = nanos % NANOS
         return Duration(seconds, nanos)

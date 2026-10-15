@@ -13,30 +13,69 @@ from .value.value import Value, ValueKind, escape_ident
 
 def parse_target(thing: String) -> Value:
     """Reads a CRUD target given as text: `table` is a table and
-    `table:key` a record id. A key of digits is an int key, a key wrapped
-    in backticks or ⟨⟩ is unwrapped, and any other key is a string key.
-    For anything else, such as a table name containing `:`, pass a typed
-    `Table` or `RecordId` instead."""
-    var colon = thing.find(":")
-    if colon < 0:
-        if len(thing) == 0:
-            fail_serialization("empty table name")
-        return Value.table(thing)
-    var table = String(thing[0:colon])
-    var key = String(thing[colon + 1 : len(thing)])
-    if len(table) == 0 or len(key) == 0:
+    `table:key` a record id. Either part may be wrapped in backticks (or
+    the key in ⟨⟩), with `\\` escapes. A key of digits in the signed 64-bit
+    range is an int key and any other bare key a string key. Array, object
+    and range keys are refused: pass a typed `RecordId` Value for those."""
+    var table: String
+    var rest: String
+    if thing.startswith("`"):
+        var close = _closing(thing, 1, "`")
+        table = _unescape(String(thing[1:close]))
+        rest = String(thing[close + 1 : len(thing)])
+        if len(rest) > 0 and not rest.startswith(":"):
+            fail_serialization("invalid target '" + thing + "'")
+    else:
+        var colon = thing.find(":")
+        if colon < 0:
+            table = thing
+            rest = String("")
+        else:
+            table = String(thing[0:colon])
+            rest = String(thing[colon : len(thing)])
+    if len(table) == 0:
+        fail_serialization("empty table name in '" + thing + "'")
+    if len(rest) == 0:
+        return Value.table(table)
+    var key = String(rest[1 : len(rest)])
+    if len(key) == 0:
         fail_serialization("invalid record id '" + thing + "'")
-    if key.startswith("`") and key.endswith("`") and len(key) >= 2:
+    if key.startswith("`"):
+        if _closing(key, 1, "`") != len(key) - 1:
+            fail_serialization("invalid record id '" + thing + "'")
         return Value.record_id(table, Value.string(_unescape(String(key[1 : len(key) - 1]))))
-    if key.startswith("⟨") and key.endswith("⟩"):
+    if key.startswith("⟨"):
         var open_len = len("⟨")
+        if _closing(key, open_len, "⟩") != len(key) - open_len:
+            fail_serialization("invalid record id '" + thing + "'")
         return Value.record_id(
             table, Value.string(_unescape(String(key[open_len : len(key) - open_len])))
+        )
+    if key.startswith("[") or key.startswith("{") or key.find("..") >= 0:
+        fail_serialization(
+            "array, object and range record keys can't be given as text ('" + thing
+            + "'); pass a RecordId Value instead"
         )
     var number = _parse_i64(key)
     if number:
         return Value.record_id(table, Value.integer(number.value()))
     return Value.record_id(table, Value.string(key))
+
+
+def _closing(text: String, start: Int, delimiter: String) -> Int:
+    """The byte offset of the `delimiter` closing a quoted part that begins
+    at `start`, skipping `\\x` escapes. Raises if there is none."""
+    var bytes = text.as_bytes()
+    var i = start
+    while i < len(bytes):
+        if Int(bytes[i]) == 0x5C:
+            i += 2
+            continue
+        if String(text[i : min(i + len(delimiter), len(bytes))]) == delimiter:
+            return i
+        i += 1
+    fail_serialization("unterminated quote in '" + text + "'")
+    return -1
 
 
 fn _unescape(text: String) -> String:

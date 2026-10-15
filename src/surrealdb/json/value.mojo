@@ -175,15 +175,27 @@ struct _Parser:
         return String(from_utf8=Span(out))
 
     def number(mut self) -> Value:
+        # JSON grammar: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
         var start = self.pos
         var is_float = False
-        while self.pos < len(self.data):
-            var c = Int(self.data[self.pos])
-            if c == 0x2E or c == 0x65 or c == 0x45:
-                is_float = True
-            elif not (c == 0x2D or c == 0x2B or (c >= 0x30 and c <= 0x39)):
-                break
+        if self.peek() == 0x2D:  # -
             self.pos += 1
+        if self.peek() == 0x30:  # a leading 0 stands alone
+            self.pos += 1
+        elif self._digits() == 0:
+            raise Error("JSON: invalid number at offset " + String(start))
+        if self.peek() == 0x2E:  # .
+            is_float = True
+            self.pos += 1
+            if self._digits() == 0:
+                raise Error("JSON: invalid number at offset " + String(start))
+        if self.peek() == 0x65 or self.peek() == 0x45:  # e / E
+            is_float = True
+            self.pos += 1
+            if self.peek() == 0x2B or self.peek() == 0x2D:
+                self.pos += 1
+            if self._digits() == 0:
+                raise Error("JSON: invalid number at offset " + String(start))
         var bytes = List[UInt8]()
         for i in range(start, self.pos):
             bytes.append(self.data[i])
@@ -191,6 +203,13 @@ struct _Parser:
         if is_float:
             return Value.float(atof(text))
         return Value.integer(atol(text))
+
+    fn _digits(mut self) -> Int:
+        var count = 0
+        while self.peek() >= 0x30 and self.peek() <= 0x39:
+            self.pos += 1
+            count += 1
+        return count
 
 
 fn _append_utf8(cp: Int, mut out: List[UInt8]):

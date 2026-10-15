@@ -164,6 +164,22 @@ def test_parse_target():
     assert_equal(render_target(parse_target("person:`a\\`b`")), "person:`a\\`b`")
     # Identifiers starting with a digit are quoted.
     assert_equal(render_target(Value.table("10_product")), "`10_product`")
+    # So are reserved words.
+    assert_equal(render_target(Value.table("select")), "`select`")
+    assert_equal(render_target(parse_target("Value:1")), "`Value`:1")
+    # A quoted table is unwrapped too.
+    var quoted = parse_target("`my-table`:alice")
+    assert_equal(quoted.record_table(), "my-table")
+    assert_equal(render_target(quoted), "`my-table`:alice")
+    assert_equal(parse_target("`a:b`").kind, ValueKind.TABLE)
+    assert_equal(render_target(parse_target("`a:b`")), "`a:b`")
+    # Structured keys can't be given as text.
+    with assert_raises(contains="RecordId"):
+        _ = parse_target("weather:['London', '2025-02-14']")
+    with assert_raises(contains="RecordId"):
+        _ = parse_target("weather:{ city: 'London' }")
+    with assert_raises(contains="unterminated"):
+        _ = parse_target("`my-table:alice")
     with assert_raises():
         _ = parse_target("person:")
     with assert_raises():
