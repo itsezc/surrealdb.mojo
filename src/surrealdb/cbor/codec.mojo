@@ -356,6 +356,8 @@ struct CborCodec(Copyable, Movable):
 
         # bytes/text
         if major == 2 or major == 3:
+            if value < 0 or value > len(payload) - cursor:
+                return at  # truncated
             return cursor + value
 
         # array
@@ -438,9 +440,9 @@ struct CborCodec(Copyable, Movable):
         return Optional(RpcErrorObject(code, message))
 
     def _slice(self, payload: List[UInt8], start: Int, stop: Int) -> List[UInt8]:
-        var out = List[UInt8](capacity=max(0, stop - start))
         if start < 0 or stop > len(payload) or stop < start:
-            return out^
+            return List[UInt8]()
+        var out = List[UInt8](capacity=stop - start)
         for i in range(start, stop):
             out.append(payload[i])
         return out^
