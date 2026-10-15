@@ -87,24 +87,29 @@ struct AsyncSurrealClient(Copyable, Movable):
 
         # A WebSocket connection holds its own state, so apply the options
         # now. HTTP sends them as headers on every request instead.
-        if not self._is_http():
-            if self.namespace and self.database:
-                _check(self._send(self.request_builder.use_ns_db(
-                    self.namespace.value(), self.database.value()
-                )))
-            if self.access_token:
-                # The upgrade request carries no Authorization header, so
-                # the token is sent with `authenticate` instead.
-                var token = self.access_token.value()
-                if token.startswith("Bearer "):
-                    token = String(token[7 : len(token)])
-                elif _is_scheme_token(token):
-                    self.close()
-                    fail_unsupported_feature(
-                        "Basic and Digest credentials only work over HTTP;"
-                        " over WebSocket use signin() or a token"
-                    )
-                _check(self._send(self.request_builder.authenticate(token)))
+        # If any of it fails, close the socket so is_connected() is false and
+        # a retry doesn't leave this one open.
+        try:
+            if not self._is_http():
+                if self.namespace and self.database:
+                    _check(self._send(self.request_builder.use_ns_db(
+                        self.namespace.value(), self.database.value()
+                    )))
+                if self.access_token:
+                    # The upgrade request carries no Authorization header, so
+                    # the token is sent with `authenticate` instead.
+                    var token = self.access_token.value()
+                    if token.startswith("Bearer "):
+                        token = String(token[7 : len(token)])
+                    elif _is_scheme_token(token):
+                        fail_unsupported_feature(
+                            "Basic and Digest credentials only work over HTTP;"
+                            " over WebSocket use signin() or a token"
+                        )
+                    _check(self._send(self.request_builder.authenticate(token)))
+        except e:
+            self.close()
+            raise e^
         return True
 
     def close(mut self):
