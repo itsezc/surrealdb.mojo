@@ -8,7 +8,7 @@ channels = [
   "https://repo.prefix.dev/mojo-community",
 ]
 platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
-description = "Pure-Mojo SurrealDB v3 SDK with CBOR transport"
+description = "Pure-Mojo SurrealDB SDK (3.x and 4.0) with CBOR transport"
 version = "0.2.0"
 preview = ["pixi-build"]
 

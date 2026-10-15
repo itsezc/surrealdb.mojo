@@ -99,6 +99,8 @@ struct AsyncSurrealClient(Copyable, Movable):
 
         self._s[].active_engine = Optional(self._build_engine(endpoint))
         self._s[].connected = True
+        # Variables set on an earlier connection don't carry over.
+        self._s[].http_vars = Value.object()
 
         # A WebSocket connection holds its own state, so apply the options
         # now. HTTP sends them as headers on every request instead.
@@ -106,10 +108,16 @@ struct AsyncSurrealClient(Copyable, Movable):
         # a retry doesn't leave this one open.
         try:
             if not self._is_http():
-                if self._s[].namespace and self._s[].database:
-                    _check(self._send(self._s[].request_builder.use_ns_db(
-                        self._s[].namespace.value(), self._s[].database.value()
-                    )))
+                if self._s[].namespace or self._s[].database:
+                    # A side that wasn't given is sent as NONE, which leaves it
+                    # as it is, so a namespace alone still takes effect.
+                    var ns = Value.none()
+                    var db = Value.none()
+                    if self._s[].namespace:
+                        ns = Value(self._s[].namespace.value())
+                    if self._s[].database:
+                        db = Value(self._s[].database.value())
+                    _check(self._send(self._s[].request_builder.use_values(ns, db)))
                 if self._s[].access_token:
                     # The upgrade request carries no Authorization header, so
                     # the token is sent with `authenticate` instead.
@@ -880,8 +888,13 @@ struct AsyncTransactionHandle(Copyable, Movable):
         return self.query(query, parse_bindings_json(bindings_json))
 
     def create(mut self, target: Value, content: Value) -> RpcResponse:
-        # Each buffered statement binds its data under its own name.
-        var name = "data_" + String(len(self.statements))
+        # Each buffered statement binds its data under its own name, one
+        # the caller hasn't already bound.
+        var n = len(self.statements)
+        var name = "data_" + String(n)
+        while self.vars.get(name):
+            n += 1
+            name = "data_" + String(n)
         var vars = Value.object()
         vars.put(name, content)
         return self.query("CREATE " + render_target(target) + " CONTENT $" + name + ";", vars)
