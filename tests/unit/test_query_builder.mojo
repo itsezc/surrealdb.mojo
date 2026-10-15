@@ -1,4 +1,4 @@
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 from surrealdb.query_builder import (
     CreateBuilder,
@@ -8,7 +8,9 @@ from surrealdb.query_builder import (
     SelectBuilder,
     UpdateBuilder,
     UpsertBuilder,
+    parse_target,
 )
+from surrealdb.value import ValueKind
 
 
 def test_select_builder_basic():
@@ -55,7 +57,7 @@ def test_select_builder_chained():
 
 def test_create_builder_content():
     var sql = CreateBuilder("person:alice").content('{"name": "Alice"}').build()
-    assert_equal(sql, 'CREATE person:alice CONTENT {"name": "Alice"};')
+    assert_equal(sql, "CREATE person:alice CONTENT { name: 'Alice' };")
 
 
 def test_create_builder_set():
@@ -65,12 +67,12 @@ def test_create_builder_set():
 
 def test_update_builder_content():
     var sql = UpdateBuilder("person:alice").content('{"name": "Bob"}').build()
-    assert_equal(sql, 'UPDATE person:alice CONTENT {"name": "Bob"};')
+    assert_equal(sql, "UPDATE person:alice CONTENT { name: 'Bob' };")
 
 
 def test_update_builder_merge():
     var sql = UpdateBuilder("person:alice").merge('{"age": 30}').build()
-    assert_equal(sql, 'UPDATE person:alice MERGE {"age": 30};')
+    assert_equal(sql, "UPDATE person:alice MERGE { age: 30 };")
 
 
 def test_update_builder_patch():
@@ -80,7 +82,7 @@ def test_update_builder_patch():
 
 def test_upsert_builder():
     var sql = UpsertBuilder("person:alice").content('{"name": "Alice"}').build()
-    assert_equal(sql, 'UPSERT person:alice CONTENT {"name": "Alice"};')
+    assert_equal(sql, "UPSERT person:alice CONTENT { name: 'Alice' };")
 
 
 def test_delete_builder_basic():
@@ -95,7 +97,7 @@ def test_delete_builder_where():
 
 def test_insert_builder_basic():
     var sql = InsertBuilder("person").values('[{"name": "Alice"}]').build()
-    assert_equal(sql, 'INSERT INTO person [{"name": "Alice"}];')
+    assert_equal(sql, "INSERT INTO person [{ name: 'Alice' }];")
 
 
 def test_insert_builder_relation():
@@ -109,6 +111,50 @@ def test_legacy_query_builder():
     qb.limit(5)
     var sql = qb.build()
     assert_equal(sql, "SELECT * FROM person WHERE age > 18 LIMIT 5;")
+
+
+def test_targets_are_escaped():
+    assert_equal(SelectBuilder("person:42").build(), "SELECT * FROM person:42;")
+    assert_equal(SelectBuilder("my-table").build(), "SELECT * FROM `my-table`;")
+    assert_equal(
+        SelectBuilder("person; DELETE person").build(),
+        "SELECT * FROM `person; DELETE person`;",
+    )
+    assert_equal(
+        DeleteBuilder("person:x; DELETE person").build(),
+        "DELETE person:`x; DELETE person`;",
+    )
+    assert_equal(
+        InsertBuilder("t`; DELETE t; --").values("[]").build(),
+        "INSERT INTO `t\\`; DELETE t; --` [];",
+    )
+
+
+def test_data_is_parsed_and_escaped():
+    # Data that is not JSON is rejected rather than spliced into the query.
+    with assert_raises(contains="not valid JSON"):
+        _ = CreateBuilder("person").content("{}; DELETE person").build()
+    var sql = CreateBuilder("person").content('{"name": "x\'}; DELETE person; --"}').build()
+    assert_equal(sql, "CREATE person CONTENT { name: 'x\\'}; DELETE person; --' };")
+
+
+def test_update_where_follows_data_clause():
+    var sql = UpdateBuilder("person").merge('{"adult": true}').where_clause("age >= 18").build()
+    assert_equal(sql, "UPDATE person MERGE { adult: true } WHERE age >= 18;")
+
+
+def test_parse_target():
+    assert_equal(parse_target("person").kind, ValueKind.TABLE)
+    var rid = parse_target("person:tobie")
+    assert_equal(rid.record_table(), "person")
+    assert_equal(rid.record_key().as_string(), "tobie")
+    assert_equal(parse_target("person:-7").record_key().as_int(), -7)
+    assert_equal(parse_target("person:`a:b`").record_key().as_string(), "a:b")
+    assert_equal(parse_target("person:⟨a b⟩").record_key().as_string(), "a b")
+    with assert_raises():
+        _ = parse_target("person:")
+    with assert_raises():
+        _ = parse_target("")
 
 
 def main():

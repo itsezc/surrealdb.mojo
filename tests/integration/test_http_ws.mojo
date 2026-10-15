@@ -9,7 +9,9 @@ from surrealdb import (
     ConnectOptions,
     DateTime,
     Duration,
+    RecordId,
     RpcFormat,
+    Table,
     Uuid,
     Value,
     ValueKind,
@@ -390,6 +392,89 @@ def test_ws_transaction_bindings():
     assert_true(txn.commit().is_ok())
     var rows = client.query("SELECT VALUE label FROM gadget ORDER BY label;").take(0)
     assert_true(len(rows) == 2 and rows[0].as_string() == "first")
+
+
+# ---------- CRUD ----------
+
+
+def _check_crud(mut client: AsyncSurrealClient, table: String):
+    _ = client.query("REMOVE TABLE IF EXISTS " + table + "; DEFINE TABLE " + table + ";")
+
+    # Typed targets and data.
+    var tobie = Value.object()
+    tobie.put("name", String("Tobie"))
+    tobie.put("age", 30)
+    var created = client.create(RecordId(table, "tobie"), tobie).take(0)
+    assert_true(created[0]["name"].as_string() == "Tobie")
+
+    var merge = Value.object()
+    merge.put("age", 31)
+    _ = client.merge(RecordId(table, "tobie"), merge).take(0)
+    var patch = Value.array()
+    var op = Value.object()
+    op.put("op", String("replace"))
+    op.put("path", String("/name"))
+    op.put("value", String("T"))
+    patch.append(op)
+    _ = client.patch(RecordId(table, "tobie"), patch).take(0)
+    var row = client.select(RecordId(table, "tobie")).take(0)[0]
+    assert_true(row["age"].as_int() == 31 and row["name"].as_string() == "T")
+
+    var many = Value.array()
+    var a = Value.object()
+    a.put("id", 1)
+    var b = Value.object()
+    b.put("id", 2)
+    many.append(a)
+    many.append(b)
+    assert_true(len(client.insert(table, many).take(0)) == 2)
+    _ = client.upsert(RecordId(table, "u"), Value.object()).take(0)
+    assert_true(len(client.select(Table(table)).take(0)) == 4)
+
+    # Text targets and JSON data, as before; "t:1" is an int key.
+    _ = client.update(table + ":1", '{"n": 1}').take(0)
+    assert_true(client.select(table + ":1").take(0)[0]["n"].as_int() == 1)
+    _ = client.delete(table + ":1").take(0)
+    assert_true(len(client.select(Table(table)).take(0)) == 3)
+
+    # Injection through the target: the whole key is one escaped key.
+    var evil_key = table + ":x; REMOVE TABLE " + table + "; --"
+    var evil = client.create(evil_key, '{"v": 1}').take(0)
+    assert_true(evil[0]["id"].record_key().as_string() == "x; REMOVE TABLE " + table + "; --")
+    # Injection through the data: stored verbatim, not run.
+    var data = String('{"v": "\'}; REMOVE TABLE ') + table + String('; --"}')
+    _ = client.create(table + ":quoted", data).take(0)
+    var quoted = client.select(table + ":quoted").take(0)[0]
+    assert_true(quoted["v"].as_string() == "'}; REMOVE TABLE " + table + "; --")
+    # Data that is not JSON is refused before anything is sent.
+    var refused = False
+    try:
+        _ = client.create(table, "{}; REMOVE TABLE " + table)
+    except:
+        refused = True
+    assert_true(refused)
+    # The table survived.
+    assert_true(len(client.select(Table(table)).take(0)) == 5)
+
+
+def test_ws_crud_is_escaped_and_bound():
+    var client = _ws_client_root()
+    _check_crud(client, "crud_ws")
+
+
+def test_http_crud_is_escaped_and_bound():
+    var client = _http_client_root()
+    _check_crud(client, "crud_http")
+
+
+def test_ws_insert_relation():
+    var client = _ws_client_root()
+    _ = client.query("REMOVE TABLE IF EXISTS likes; DEFINE TABLE likes TYPE RELATION;")
+    var edge = Value.object()
+    edge.put("in", RecordId("person", "a"))
+    edge.put("out", RecordId("person", "b"))
+    var out = client.insert_relation("likes", edge).take(0)
+    assert_true(out[0]["in"].as_record_id().to_string() == "person:a")
 
 
 def main():

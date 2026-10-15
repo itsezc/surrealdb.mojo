@@ -11,12 +11,15 @@ from ..query_builder import (
     SelectBuilder,
     UpdateBuilder,
     UpsertBuilder,
+    parse_json_data,
+    parse_target,
+    render_target,
 )
 from ..rpc import FeatureFlag, RequestBuilder, parse_bindings_json
 from ..types import ClientOptions, ConnectOptions, QueryResultChunk, RpcRequest, RpcResponse
 from ..transport import ActiveEngine, EngineCapabilities, EngineType, HttpTransport, WebSocketTransport
 from ..transport.websocket import LiveNotificationRaw
-from ..value.value import Value, ValueKind
+from ..value.value import Value, ValueKind, escape_ident
 
 
 struct AsyncSurrealClient(Copyable, Movable):
@@ -193,13 +196,37 @@ struct AsyncSurrealClient(Copyable, Movable):
         var res = self.query(query, bindings_json, session=session, txn=txn)
         return QueryResultChunk(0, "OK", res.result_raw.copy())
 
+    # --- CRUD ---
+    #
+    # Compiled to SurrealQL. The target is escaped (see `parse_target` for
+    # how a text target is read; pass a `Table` or `RecordId` to be
+    # explicit) and the data is bound as `$data`, never spliced into the
+    # query. Data given as text must be JSON.
+
+    def select(
+        mut self,
+        target: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        return self._crud("SELECT * FROM " + render_target(target), None, session, txn)
+
     def select(
         mut self,
         thing: String,
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("SELECT * FROM " + thing + ";", session=session, txn=txn)
+        return self.select(parse_target(thing), session=session, txn=txn)
+
+    def create(
+        mut self,
+        target: Value,
+        content: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        return self._crud("CREATE " + render_target(target) + " CONTENT $data", Optional(content.copy()), session, txn)
 
     def create(
         mut self,
@@ -208,7 +235,16 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("CREATE " + thing + " CONTENT " + content_json + ";", session=session, txn=txn)
+        return self.create(parse_target(thing), parse_json_data(content_json), session=session, txn=txn)
+
+    def update(
+        mut self,
+        target: Value,
+        content: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        return self._crud("UPDATE " + render_target(target) + " CONTENT $data", Optional(content.copy()), session, txn)
 
     def update(
         mut self,
@@ -217,7 +253,16 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("UPDATE " + thing + " CONTENT " + content_json + ";", session=session, txn=txn)
+        return self.update(parse_target(thing), parse_json_data(content_json), session=session, txn=txn)
+
+    def upsert(
+        mut self,
+        target: Value,
+        content: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        return self._crud("UPSERT " + render_target(target) + " CONTENT $data", Optional(content.copy()), session, txn)
 
     def upsert(
         mut self,
@@ -226,7 +271,16 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("UPSERT " + thing + " CONTENT " + content_json + ";", session=session, txn=txn)
+        return self.upsert(parse_target(thing), parse_json_data(content_json), session=session, txn=txn)
+
+    def merge(
+        mut self,
+        target: Value,
+        data: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        return self._crud("UPDATE " + render_target(target) + " MERGE $data", Optional(data.copy()), session, txn)
 
     def merge(
         mut self,
@@ -235,7 +289,17 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("UPDATE " + thing + " MERGE " + data_json + ";", session=session, txn=txn)
+        return self.merge(parse_target(thing), parse_json_data(data_json), session=session, txn=txn)
+
+    def patch(
+        mut self,
+        target: Value,
+        patches: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        """Applies an array of JSON Patch operations."""
+        return self._crud("UPDATE " + render_target(target) + " PATCH $data", Optional(patches.copy()), session, txn)
 
     def patch(
         mut self,
@@ -244,7 +308,15 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("UPDATE " + thing + " PATCH " + patch_json + ";", session=session, txn=txn)
+        return self.patch(parse_target(thing), parse_json_data(patch_json), session=session, txn=txn)
+
+    def delete(
+        mut self,
+        target: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        return self._crud("DELETE " + render_target(target), None, session, txn)
 
     def delete(
         mut self,
@@ -252,7 +324,17 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("DELETE " + thing + ";", session=session, txn=txn)
+        return self.delete(parse_target(thing), session=session, txn=txn)
+
+    def insert(
+        mut self,
+        table: String,
+        data: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        """Inserts one record (an object) or many (an array) into `table`."""
+        return self._crud("INSERT INTO " + escape_ident(table) + " $data", Optional(data.copy()), session, txn)
 
     def insert(
         mut self,
@@ -261,7 +343,16 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("INSERT INTO " + table + " " + data_json + ";", session=session, txn=txn)
+        return self.insert(table, parse_json_data(data_json), session=session, txn=txn)
+
+    def insert_relation(
+        mut self,
+        table: String,
+        data: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcResponse:
+        return self._crud("INSERT RELATION INTO " + escape_ident(table) + " $data", Optional(data.copy()), session, txn)
 
     def insert_relation(
         mut self,
@@ -270,7 +361,19 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self.query("INSERT RELATION INTO " + table + " " + data_json + ";", session=session, txn=txn)
+        return self.insert_relation(table, parse_json_data(data_json), session=session, txn=txn)
+
+    def _crud(
+        mut self,
+        statement: String,
+        data: Optional[Value],
+        session: Optional[String],
+        txn: Optional[String],
+    ) -> RpcResponse:
+        var vars = Value.object()
+        if data:
+            vars.put("data", data.value())
+        return self.query(statement + ";", vars, session=session, txn=txn)
 
     # --- Session variables ---
 
@@ -564,8 +667,14 @@ struct AsyncSessionHandle(Copyable, Movable):
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
         return self.client.query(query, bindings_json, session=self.session_id)
 
+    def create(mut self, target: Value, content: Value) -> RpcResponse:
+        return self.client.create(target, content, session=self.session_id)
+
     def create(mut self, thing: String, content_json: String) -> RpcResponse:
         return self.client.create(thing, content_json, session=self.session_id)
+
+    def select(mut self, target: Value) -> RpcResponse:
+        return self.client.select(target, session=self.session_id)
 
     def select(mut self, thing: String) -> RpcResponse:
         return self.client.select(thing, session=self.session_id)
@@ -633,13 +742,21 @@ struct AsyncTransactionHandle(Copyable, Movable):
     def query(mut self, query: String, bindings_json: String = "{}") -> RpcResponse:
         return self.query(query, parse_bindings_json(bindings_json))
 
+    def create(mut self, target: Value, content: Value) -> RpcResponse:
+        # Each buffered statement binds its data under its own name.
+        var name = "data_" + String(len(self.statements))
+        var vars = Value.object()
+        vars.put(name, content)
+        return self.query("CREATE " + render_target(target) + " CONTENT $" + name + ";", vars)
+
     def create(mut self, thing: String, content_json: String) -> RpcResponse:
-        self.statements.append("CREATE " + thing + " CONTENT " + content_json + ";")
-        return RpcResponse(result=Optional(String("queued")))
+        return self.create(parse_target(thing), parse_json_data(content_json))
+
+    def select(mut self, target: Value) -> RpcResponse:
+        return self.query("SELECT * FROM " + render_target(target) + ";", Value.object())
 
     def select(mut self, thing: String) -> RpcResponse:
-        self.statements.append("SELECT * FROM " + thing + ";")
-        return RpcResponse(result=Optional(String("queued")))
+        return self.select(parse_target(thing))
 
     def commit(mut self) -> RpcResponse:
         var stmts = self.statements.copy()
