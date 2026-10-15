@@ -82,5 +82,31 @@ def test_wss_signin_and_query():
     assert_true(resp.is_ok())
 
 
+def test_wss_live_query():
+    """Notifications are read through TLS: OpenSSL can hold decrypted
+    bytes that a poll on the socket doesn't see."""
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        "wss://localhost:8443/rpc",
+        ConnectOptions(tls_insecure=True),
+    )
+    var codec = CborCodec()
+    var pairs = List[Tuple[String, List[UInt8]]]()
+    pairs.append(Tuple(String("user"), codec.encode_text("root")))
+    pairs.append(Tuple(String("pass"), codec.encode_text("root")))
+    _ = client.signin(codec.encode_map(pairs))
+    _ = client.query("DEFINE NAMESPACE IF NOT EXISTS test; USE NS test; DEFINE DATABASE IF NOT EXISTS test;")
+    client.use("test", "test")
+    _ = client.query("DEFINE TABLE OVERWRITE live_wss SCHEMALESS;")
+    var id = client.live_query("live_wss")
+    _ = client.query("CREATE live_wss:a; CREATE live_wss:b;")
+    var a = client.next_notification(5000, Optional(id))
+    var b = client.next_notification(5000, Optional(id))
+    assert_true(a.__bool__() and b.__bool__())
+    assert_true(a.value().record.as_record_id().to_string() == "live_wss:a")
+    assert_true(b.value().record.as_record_id().to_string() == "live_wss:b")
+    client.kill(id)
+
+
 def main():
     TestSuite.discover_tests[__functions_in_module()]().run()
