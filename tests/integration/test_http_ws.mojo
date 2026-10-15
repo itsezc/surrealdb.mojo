@@ -571,6 +571,18 @@ def test_http_variables_stick():
     assert_true(client.query("RETURN $n + 1;").take(0).as_int() == 42)
     client.unset("greeting")
     assert_true(client.query("RETURN $greeting;").take(0).is_none())
+    # Variables don't outlive the connection they were set on.
+    client.set_int("left_over", 1)
+    client.close()
+    _ = client.connect(
+        _http_url(),
+        ConnectOptions(
+            namespace=Optional(String("test")),
+            database=Optional(String("test")),
+            access_token=Optional(String("Basic cm9vdDpyb290")),
+        ),
+    )
+    assert_true(client.query("RETURN $left_over;").take(0).is_none())
 
 
 def test_ws_connect_options_apply():
@@ -589,6 +601,16 @@ def test_ws_connect_options_apply():
     assert_true(not _raises(client, "INFO FOR ROOT;"))
     var ns = client.query("RETURN session::ns();").take(0)
     assert_true(ns.as_string() == "test")
+
+    # A namespace on its own is applied too.
+    var ns_only = AsyncSurrealClient()
+    _ = ns_only.connect(
+        _ws_url(),
+        ConnectOptions(namespace=Optional(String("test")), access_token=Optional(token)),
+    )
+    var scope = ns_only.query("RETURN [session::ns(), session::db()];").take(0)
+    assert_true(scope[0].as_string() == "test")
+    assert_true(scope[1].is_nullish())
 
     # The documented "Bearer <jwt>" form works too.
     var bearer = AsyncSurrealClient()

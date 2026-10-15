@@ -101,6 +101,19 @@ struct RequestBuilder(Copyable, Movable):
         params.append(self._text(database))
         return self.make(RpcMethod.USE, params=params^, session=session)
 
+    def use_values(
+        mut self,
+        namespace: Value,
+        database: Value,
+        session: Optional[String] = None,
+    ) -> RpcRequest:
+        """`use` with each side as the server reads it: a string selects,
+        NULL clears, NONE leaves the current selection."""
+        var params = List[List[UInt8]]()
+        params.append(self.value(namespace))
+        params.append(self.value(database))
+        return self.make(RpcMethod.USE, params=params^, session=session)
+
     def value(self, v: Value) -> List[UInt8]:
         """`v` encoded in this builder's wire format."""
         if self._is_json():

@@ -84,6 +84,8 @@ struct AsyncSurrealClient(Copyable, Movable):
 
         self.active_engine = Optional(self._build_engine(endpoint))
         self.connected = True
+        # Variables set on an earlier connection don't carry over.
+        self.http_vars = Value.object()
 
         # A WebSocket connection holds its own state, so apply the options
         # now. HTTP sends them as headers on every request instead.
@@ -91,10 +93,16 @@ struct AsyncSurrealClient(Copyable, Movable):
         # a retry doesn't leave this one open.
         try:
             if not self._is_http():
-                if self.namespace and self.database:
-                    _check(self._send(self.request_builder.use_ns_db(
-                        self.namespace.value(), self.database.value()
-                    )))
+                if self.namespace or self.database:
+                    # A side that wasn't given is sent as NONE, which leaves it
+                    # as it is, so a namespace alone still takes effect.
+                    var ns = Value.none()
+                    var db = Value.none()
+                    if self.namespace:
+                        ns = Value(self.namespace.value())
+                    if self.database:
+                        db = Value(self.database.value())
+                    _check(self._send(self.request_builder.use_values(ns, db)))
                 if self.access_token:
                     # The upgrade request carries no Authorization header, so
                     # the token is sent with `authenticate` instead.
