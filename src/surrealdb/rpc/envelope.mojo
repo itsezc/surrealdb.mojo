@@ -242,13 +242,14 @@ struct RequestBuilder(Copyable, Movable):
 
 def _check_plain_json(v: Value):
     """JSON has no type tags, so a duration, record id, UUID and so on would
-    reach the server as a string. Refuse rather than change the type."""
+    reach the server as a string, and NONE as NULL. Refuse rather than
+    change the type."""
     var kind = v.kind
     if kind == ValueKind.ARRAY or kind == ValueKind.OBJECT:
         for item in v.items():
             _check_plain_json(item)
     elif not (
-        kind == ValueKind.NONE or kind == ValueKind.NULL or kind == ValueKind.BOOL
+        kind == ValueKind.NULL or kind == ValueKind.BOOL
         or kind == ValueKind.INT or kind == ValueKind.FLOAT or kind == ValueKind.STRING
     ):
         fail_serialization(
