@@ -31,11 +31,18 @@ struct Uuid(Copyable, Movable):
         return Uuid(String(unsafe_from_utf8=Span(out)))
 
     def to_bytes(self) -> List[UInt8]:
-        """Parses the hyphenated (or bare 32-hex-digit) form into 16 bytes."""
-        var digits = List[Int]()
-        for b in self.value.as_bytes():
-            var c = Int(b)
-            if c == 0x2D:  # '-'
+        """Parses the hyphenated 8-4-4-4-12 form, or 32 bare hex digits,
+        into 16 bytes. Hyphens anywhere else are rejected."""
+        var bytes = self.value.as_bytes()
+        var hyphenated = len(bytes) == 36
+        if not hyphenated and len(bytes) != 32:
+            raise Error("invalid UUID: " + self.value)
+        var digits = List[Int](capacity=32)
+        for i in range(len(bytes)):
+            var c = Int(bytes[i])
+            if hyphenated and (i == 8 or i == 13 or i == 18 or i == 23):
+                if c != 0x2D:  # '-'
+                    raise Error("invalid UUID: " + self.value)
                 continue
             if c >= 0x30 and c <= 0x39:
                 digits.append(c - 0x30)
@@ -45,8 +52,6 @@ struct Uuid(Copyable, Movable):
                 digits.append(c - 0x41 + 10)
             else:
                 raise Error("invalid UUID: " + self.value)
-        if len(digits) != 32:
-            raise Error("invalid UUID: " + self.value)
         var out = List[UInt8](capacity=16)
         for i in range(16):
             out.append(UInt8((digits[2 * i] << 4) | digits[2 * i + 1]))

@@ -71,6 +71,8 @@ def test_decode_datetime_tag_12():
     var v = decode_value(_hex("cc82 1a65e071c0 1a1dcd6500"))
     assert_equal(v.as_datetime().seconds, 1709208000)
     assert_equal(v.to_string(), "d'2024-02-29T12:00:00.5Z'")
+    # Nanoseconds may be left out.
+    assert_equal(decode_value(_hex("cc81 1a65e071c0")).as_datetime().nanos, 0)
 
 
 def test_decode_record_id_keys():
@@ -189,6 +191,22 @@ def test_implicit_construction():
     assert_equal(obj.keys()[3], "name")
 
 
+def test_object_equality_ignores_field_order():
+    var a = Value.object()
+    a.put("a", 1)
+    a.put("b", 2)
+    var b = Value.object()
+    b.put("b", 2)
+    b.put("a", 1)
+    assert_true(a == b)
+    b.put("a", 3)
+    assert_false(a == b)
+    var c = Value.object()
+    c.put("a", 1)
+    c.put("c", 2)
+    assert_false(a == c)
+
+
 def test_accessors_check_kind():
     var v = Value(String("x"))
     with assert_raises():
@@ -239,6 +257,11 @@ def test_datetime_text():
     assert_equal(d.nanos, 250_000_000)
     with assert_raises():
         _ = parse_datetime("2024-02-29")
+    # Separators are checked, not skipped.
+    with assert_raises():
+        _ = parse_datetime("2024x02x29x12x00x00Z")
+    with assert_raises():
+        _ = parse_datetime("2024-02-29T12:00:00+01x00")
 
 
 # ----- JSON ---------------------------------------------------------------
