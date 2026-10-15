@@ -1,4 +1,5 @@
 from std.collections import List, Optional
+from memory import ArcPointer
 
 from ..cbor import CborCodec
 from ..json import JsonCodec
@@ -19,12 +20,16 @@ from ..rpc import FeatureFlag, RequestBuilder, parse_bindings_json
 from ..types import ClientOptions, ConnectOptions, QueryResultChunk, RpcRequest, RpcResponse
 from ..transport import ActiveEngine, EngineCapabilities, EngineType, HttpTransport, WebSocketTransport
 from ..transport.websocket import LiveNotificationRaw
+from ..value.types import Uuid
 from ..value.value import Value, ValueKind, escape_ident
 from ..cbor.value_codec import decode_value
 from ..json.value import decode_json_value
 
 
-struct AsyncSurrealClient(Copyable, Movable):
+struct _ClientState(Movable):
+    """Everything a client knows about its connection. Shared, through an
+    ArcPointer, by every copy of the client and every handle it creates."""
+
     var endpoint: Optional[String]
     var connected: Bool
 
@@ -45,7 +50,7 @@ struct AsyncSurrealClient(Copyable, Movable):
 
     var active_engine: Optional[ActiveEngine]
 
-    def __init__(out self, options: Optional[ClientOptions] = None):
+    def __init__(out self, options: Optional[ClientOptions]):
         self.endpoint = None
         self.connected = False
 
@@ -66,47 +71,57 @@ struct AsyncSurrealClient(Copyable, Movable):
         self.http_vars = Value.object()
         self.active_engine = None
 
+struct AsyncSurrealClient(Copyable, Movable):
+    """A connection to SurrealDB. Copies of a client, and the session and
+    transaction handles it creates, share one connection and one state:
+    signing in or switching namespace through any of them affects all."""
+
+    var _s: ArcPointer[_ClientState]
+
+    def __init__(out self, options: Optional[ClientOptions] = None):
+        self._s = ArcPointer(_ClientState(options))
+
     def connect(
         mut self,
         endpoint: String,
         connect_options: Optional[ConnectOptions] = None,
     ) -> Bool:
-        self.endpoint = Optional(endpoint)
+        self._s[].endpoint = Optional(endpoint)
 
         if connect_options:
             var opts = connect_options.value().copy()
-            self.namespace = opts.namespace
-            self.database = opts.database
-            self.access_token = opts.access_token
-            self.tls_insecure = opts.tls_insecure
-            self.format = opts.format
-            self.request_builder = RequestBuilder(format=opts.format)
+            self._s[].namespace = opts.namespace
+            self._s[].database = opts.database
+            self._s[].access_token = opts.access_token
+            self._s[].tls_insecure = opts.tls_insecure
+            self._s[].format = opts.format
+            self._s[].request_builder = RequestBuilder(format=opts.format)
 
-        self.active_engine = Optional(self._build_engine(endpoint))
-        self.connected = True
+        self._s[].active_engine = Optional(self._build_engine(endpoint))
+        self._s[].connected = True
 
         # A WebSocket connection holds its own state, so apply the options
         # now. HTTP sends them as headers on every request instead.
         if not self._is_http():
-            if self.namespace and self.database:
-                _check(self._send(self.request_builder.use_ns_db(
-                    self.namespace.value(), self.database.value()
+            if self._s[].namespace and self._s[].database:
+                _check(self._send(self._s[].request_builder.use_ns_db(
+                    self._s[].namespace.value(), self._s[].database.value()
                 )))
-            if self.access_token and not _is_scheme_token(self.access_token.value()):
-                _check(self._send(self.request_builder.authenticate(self.access_token.value())))
+            if self._s[].access_token and not _is_scheme_token(self._s[].access_token.value()):
+                _check(self._send(self._s[].request_builder.authenticate(self._s[].access_token.value())))
         return True
 
     def close(mut self):
-        if self.active_engine:
-            self.active_engine.value().close()
-        self.connected = False
+        if self._s[].active_engine:
+            self._s[].active_engine.value().close()
+        self._s[].connected = False
 
     def is_connected(self) -> Bool:
-        return self.connected
+        return self._s[].connected
 
     def capabilities(self) -> EngineCapabilities:
-        if self.active_engine:
-            return self.active_engine.value().capabilities()
+        if self._s[].active_engine:
+            return self._s[].active_engine.value().capabilities()
         return EngineCapabilities()
 
     def is_feature_supported(self, feature: String) -> Bool:
@@ -124,10 +139,10 @@ struct AsyncSurrealClient(Copyable, Movable):
         return False
 
     def health(mut self):
-        _ = self._send(self.request_builder.health())
+        _ = self._send(self._s[].request_builder.health())
 
     def version(mut self) -> RpcResponse:
-        return self._send(self.request_builder.version())
+        return self._send(self._s[].request_builder.version())
 
     def use(
         mut self,
@@ -135,11 +150,11 @@ struct AsyncSurrealClient(Copyable, Movable):
         database: String,
         session: Optional[String] = None,
     ):
-        var req = self.request_builder.use_ns_db(namespace, database, session=session)
+        var req = self._s[].request_builder.use_ns_db(namespace, database, session=session)
         if not session:
             # Set first, so an HTTP request already carries the new headers.
-            self.namespace = Optional(namespace)
-            self.database = Optional(database)
+            self._s[].namespace = Optional(namespace)
+            self._s[].database = Optional(database)
         _check(self._send(req))
 
     def query(
@@ -151,13 +166,13 @@ struct AsyncSurrealClient(Copyable, Movable):
     ) -> RpcResponse:
         """Runs `query` with each field of the object `vars` bound as
         `$field`. Prefer this to building SurrealQL from strings."""
-        if self._is_http() and len(self.http_vars) > 0 and vars.is_object():
+        if self._is_http() and len(self._s[].http_vars) > 0 and vars.is_object():
             # Variables from `set`, overridden by this query's own.
-            var merged = self.http_vars.copy()
+            var merged = self._s[].http_vars.copy()
             for key in vars.keys():
                 merged.put(key, vars[key])
-            return self._send(self.request_builder.query(query, merged, session=session, txn=txn))
-        var req = self.request_builder.query(query, vars, session=session, txn=txn)
+            return self._send(self._s[].request_builder.query(query, merged, session=session, txn=txn))
+        var req = self._s[].request_builder.query(query, vars, session=session, txn=txn)
         return self._send(req)
 
     def query(
@@ -410,13 +425,13 @@ struct AsyncSurrealClient(Copyable, Movable):
         in the client's wire format."""
         if self._is_http():
             var value: Value
-            if self.format == "json":
+            if self._s[].format == "json":
                 value = decode_json_value(value_cbor)
             else:
                 value = decode_value(value_cbor)
-            self.http_vars.put(name, value)
+            self._s[].http_vars.put(name, value)
             return
-        _check(self._send(self.request_builder.let_var(name, value_cbor^, session=session)))
+        _check(self._send(self._s[].request_builder.let_var(name, value_cbor^, session=session)))
 
     def set(
         mut self,
@@ -425,7 +440,7 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
     ):
         """Sets `$name` for later queries."""
-        self.set(name, self.request_builder.value(value), session=session)
+        self.set(name, self._s[].request_builder.value(value), session=session)
 
     def set_string(
         mut self,
@@ -457,9 +472,9 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
     ):
         if self._is_http():
-            _ = self.http_vars.remove(name)
+            _ = self._s[].http_vars.remove(name)
             return
-        _check(self._send(self.request_builder.unset_var(name, session=session)))
+        _check(self._send(self._s[].request_builder.unset_var(name, session=session)))
 
     # --- Function invocation ---
 
@@ -470,7 +485,7 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcResponse:
-        return self._send(self.request_builder.run_fn(fn_name, args^, session=session, txn=txn))
+        return self._send(self._s[].request_builder.run_fn(fn_name, args^, session=session, txn=txn))
 
     # --- Auth methods ---
 
@@ -479,11 +494,11 @@ struct AsyncSurrealClient(Copyable, Movable):
         var credentials_cbor: List[UInt8],
         session: Optional[String] = None,
     ) -> RpcResponse:
-        var resp = self._send(self.request_builder.signin(credentials_cbor^, session=session))
+        var resp = self._send(self._s[].request_builder.signin(credentials_cbor^, session=session))
         if resp.is_ok() and not session:
             var token = _token_of(resp.result_value)
             if token:
-                self.access_token = token
+                self._s[].access_token = token
         return resp^
 
     def signup(
@@ -491,11 +506,11 @@ struct AsyncSurrealClient(Copyable, Movable):
         var credentials_cbor: List[UInt8],
         session: Optional[String] = None,
     ) -> RpcResponse:
-        var resp = self._send(self.request_builder.signup(credentials_cbor^, session=session))
+        var resp = self._send(self._s[].request_builder.signup(credentials_cbor^, session=session))
         if resp.is_ok() and not session:
             var token = _token_of(resp.result_value)
             if token:
-                self.access_token = token
+                self._s[].access_token = token
         return resp^
 
     def authenticate(
@@ -505,14 +520,14 @@ struct AsyncSurrealClient(Copyable, Movable):
     ):
         """Authenticates with `token`. Raises, and keeps the previous
         token, if the server rejects it."""
-        var previous = self.access_token
+        var previous = self._s[].access_token
         if not session:
-            self.access_token = Optional(token)
+            self._s[].access_token = Optional(token)
         try:
-            _check(self._send(self.request_builder.authenticate(token, session=session)))
+            _check(self._send(self._s[].request_builder.authenticate(token, session=session)))
         except e:
             if not session:
-                self.access_token = previous
+                self._s[].access_token = previous
             raise e^
 
     def invalidate(
@@ -520,8 +535,8 @@ struct AsyncSurrealClient(Copyable, Movable):
         session: Optional[String] = None,
     ):
         if not session:
-            self.access_token = None
-        _check(self._send(self.request_builder.invalidate(session=session)))
+            self._s[].access_token = None
+        _check(self._send(self._s[].request_builder.invalidate(session=session)))
 
     # --- Live queries ---
 
@@ -532,7 +547,7 @@ struct AsyncSurrealClient(Copyable, Movable):
     ) -> RpcResponse:
         if not self.capabilities().live_queries:
             fail_unsupported_feature("live queries are not supported by this engine")
-        return self._send(self.request_builder.live_query(table, session=session))
+        return self._send(self._s[].request_builder.live_query(table, session=session))
 
     def live_query(
         mut self,
@@ -554,14 +569,14 @@ struct AsyncSurrealClient(Copyable, Movable):
     ):
         if not self.capabilities().live_queries:
             fail_unsupported_feature("kill is not supported by this engine")
-        _ = self._send(self.request_builder.kill_query(query_id, session=session))
+        _ = self._send(self._s[].request_builder.kill_query(query_id, session=session))
 
     def poll_notifications(mut self) -> List[LiveNotificationRaw]:
         var out = List[LiveNotificationRaw]()
-        if not self.active_engine:
+        if not self._s[].active_engine:
             return out^
         while True:
-            var notif = self.active_engine.value().pop_any_notification()
+            var notif = self._s[].active_engine.value().pop_any_notification()
             if not notif:
                 break
             out.append(notif.value().copy())
@@ -572,23 +587,24 @@ struct AsyncSurrealClient(Copyable, Movable):
     def sessions(mut self) -> RpcResponse:
         if not self.capabilities().sessions:
             fail_unsupported_feature("sessions are not supported by this engine")
-        return self._send(self.request_builder.make("sessions"))
+        return self._send(self._s[].request_builder.make("sessions"))
 
     def attach(mut self, session_id: Optional[String] = None) -> String:
         if not self.capabilities().sessions:
             fail_unsupported_feature("attach is not supported by this engine")
 
+        # The server only accepts UUIDs as session ids.
         var created = session_id
         if not created:
-            created = Optional("session-" + self.request_builder.new_id())
+            created = Optional(Uuid.v4().value)
 
-        _ = self._send(self.request_builder.attach(created.value()))
+        _check(self._send(self._s[].request_builder.attach(created.value())))
         return created.value()
 
     def detach(mut self, session_id: String):
         if not self.capabilities().sessions:
             fail_unsupported_feature("detach is not supported by this engine")
-        _ = self._send(self.request_builder.detach(session_id))
+        _check(self._send(self._s[].request_builder.detach(session_id)))
 
     def new_session(mut self) -> AsyncSessionHandle:
         var id = self.attach()
@@ -660,29 +676,29 @@ struct AsyncSurrealClient(Copyable, Movable):
     # --- Internal ---
 
     def _send(mut self, request: RpcRequest) -> RpcResponse:
-        if not self.connected:
+        if not self._s[].connected:
             fail_connection("client is not connected")
 
         var payload: List[UInt8]
-        if self.format == "json":
-            payload = self.json.encode_rpc_request(request)
+        if self._s[].format == "json":
+            payload = self._s[].json.encode_rpc_request(request)
         else:
-            payload = self.cbor.encode_rpc_request(request)
+            payload = self._s[].cbor.encode_rpc_request(request)
 
-        if not self.active_engine:
+        if not self._s[].active_engine:
             fail_connection("no active engine")
-        self.active_engine.value().set_http_state(
-            _auth_header(self.access_token), self.namespace, self.database
+        self._s[].active_engine.value().set_http_state(
+            _auth_header(self._s[].access_token), self._s[].namespace, self._s[].database
         )
-        var response_payload = self.active_engine.value().round_trip(payload)
+        var response_payload = self._s[].active_engine.value().round_trip(payload)
 
-        if self.format == "json":
-            return self.json.decode_rpc_response(response_payload)
-        return self.cbor.decode_rpc_response(response_payload)
+        if self._s[].format == "json":
+            return self._s[].json.decode_rpc_response(response_payload)
+        return self._s[].cbor.decode_rpc_response(response_payload)
 
     def _is_http(self) -> Bool:
-        if self.endpoint:
-            var e = self.endpoint.value()
+        if self._s[].endpoint:
+            var e = self._s[].endpoint.value()
             return e.startswith("http://") or e.startswith("https://")
         return False
 
@@ -691,19 +707,19 @@ struct AsyncSurrealClient(Copyable, Movable):
             return ActiveEngine.http_engine(
                 HttpTransport(
                     endpoint,
-                    auth_header=_auth_header(self.access_token),
-                    namespace=self.namespace,
-                    database=self.database,
-                    timeout_ms=self.options.timeout_ms,
-                    tls_insecure=self.tls_insecure,
-                    format=self.format,
+                    auth_header=_auth_header(self._s[].access_token),
+                    namespace=self._s[].namespace,
+                    database=self._s[].database,
+                    timeout_ms=self._s[].options.timeout_ms,
+                    tls_insecure=self._s[].tls_insecure,
+                    format=self._s[].format,
                 )
             )
         return ActiveEngine.ws_engine(
             WebSocketTransport(
                 endpoint,
-                format=self.format,
-                tls_insecure=self.tls_insecure,
+                format=self._s[].format,
+                tls_insecure=self._s[].tls_insecure,
             )
         )
 
@@ -756,6 +772,15 @@ struct AsyncSessionHandle(Copyable, Movable):
 
     def use(mut self, namespace: String, database: String):
         self.client.use(namespace, database, session=self.session_id)
+
+    def signin(mut self, var credentials_cbor: List[UInt8]) -> RpcResponse:
+        return self.client.signin(credentials_cbor^, session=self.session_id)
+
+    def authenticate(mut self, token: String):
+        self.client.authenticate(token, session=self.session_id)
+
+    def invalidate(mut self):
+        self.client.invalidate(session=self.session_id)
 
     def query(mut self, query: String, vars: Value) -> RpcResponse:
         return self.client.query(query, vars, session=self.session_id)

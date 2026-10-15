@@ -1,5 +1,7 @@
 from std.collections import List, Optional
 
+from .._random import random_bytes
+
 
 struct Table(Copyable, Movable):
     var name: String
@@ -16,6 +18,14 @@ struct Uuid(Copyable, Movable):
 
     def __init__(out self, value: String):
         self.value = value
+
+    @staticmethod
+    def v4() -> Uuid:
+        """A random (version 4) UUID."""
+        var b = random_bytes(16)
+        b[6] = (b[6] & 0x0F) | 0x40
+        b[8] = (b[8] & 0x3F) | 0x80
+        return Uuid.from_bytes(b)
 
     @staticmethod
     def from_bytes(bytes: List[UInt8]) -> Uuid:

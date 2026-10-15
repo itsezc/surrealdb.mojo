@@ -183,7 +183,9 @@ struct WebSocketTransport(Copyable, Movable):
                 var body_id = self._envelope_id(body)
                 if body_id and body_id.value() == request_id:
                     return body^
-                if self._is_notification(body):
+                # Only one request is in flight, so an error without an id
+                # (the server could not read the request's id) answers it.
+                if self._is_notification(body) and not self._is_error(body):
                     self._queue_notification(body^)
                     continue
                 # Unmatched non-notification: return it rather than block
@@ -341,6 +343,11 @@ struct WebSocketTransport(Copyable, Movable):
             return _json_is_notification(payload)
         return _cbor_is_notification(payload)
 
+    def _is_error(self, payload: List[UInt8]) -> Bool:
+        if self.format == "json":
+            return String(unsafe_from_utf8=Span(payload)).find('"error":') >= 0
+        return _cbor_has_key(payload, "error")
+
     def _queue_notification(mut self, var payload: List[UInt8]):
         if self.format == "json":
             var notif = _json_parse_notification(payload^)
@@ -408,6 +415,26 @@ def _cbor_envelope_id(payload: List[UInt8]) -> Optional[String]:
                 return None  # CBOR null
             return Optional(codec._decode_text_item(payload, val_start))
     return None
+
+
+def _cbor_has_key(payload: List[UInt8], wanted: String) -> Bool:
+    var codec = CborCodec()
+    var head = codec._read_head(payload, 0)
+    if head[0] != 5:
+        return False
+    var cursor = head[3]
+    for _ in range(head[2]):
+        var key_start = cursor
+        cursor = codec._item_end(payload, key_start)
+        if cursor <= key_start:
+            return False
+        if codec._decode_text_item(payload, key_start) == wanted:
+            return True
+        var val_start = cursor
+        cursor = codec._item_end(payload, val_start)
+        if cursor <= val_start:
+            return False
+    return False
 
 
 def _cbor_is_notification(payload: List[UInt8]) -> Bool:

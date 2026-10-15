@@ -591,5 +591,43 @@ def test_ws_connect_options_apply():
     assert_true(ns.as_string() == "test")
 
 
+# ---------- Shared client state ----------
+
+
+def test_http_handle_sees_later_signin():
+    """A transaction handle made before signin used to keep its own copy of
+    the (empty) token, so its commit ran anonymously."""
+    var client = AsyncSurrealClient()
+    _ = client.connect(
+        _http_url(),
+        ConnectOptions(namespace=Optional(String("test")), database=Optional(String("test"))),
+    )
+    var txn = client.begin_transaction()
+    _ = txn.query("INFO FOR ROOT;")
+    assert_true(client.signin(_root_creds()).is_ok())
+    var resp = txn.commit()
+    _ = resp.take(1)  # statement 0 is BEGIN; raises if INFO FOR ROOT failed
+
+
+def test_ws_session_handle_shares_connection():
+    var client = _ws_client_root()
+    var token = client.signin(_root_creds()).value().as_string()
+    var session = client.new_session()
+    # A new session starts unauthenticated, with no namespace.
+    session.authenticate(token)
+    session.use("test", "test")
+    _ = session.query("RETURN 1;").take(0)
+    # The parent and the handle keep working over the same socket.
+    assert_true(client.query("RETURN 2;").take(0).as_int() == 2)
+    assert_true(session.query("RETURN 3;").take(0).as_int() == 3)
+    client.close()
+    var raised = False
+    try:
+        _ = session.query("RETURN 4;")
+    except:
+        raised = True
+    assert_true(raised)
+
+
 def main():
     TestSuite.discover_tests[__functions_in_module()]().run()
