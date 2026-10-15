@@ -103,8 +103,12 @@ def test_wss_live_query():
     var a = client.next_notification(5000, Optional(id))
     var b = client.next_notification(5000, Optional(id))
     assert_true(a.__bool__() and b.__bool__())
-    assert_true(a.value().record.as_record_id().to_string() == "live_wss:a")
-    assert_true(b.value().record.as_record_id().to_string() == "live_wss:b")
+    # Notifications for one query's statements may arrive in either order.
+    var ra = a.value().record.as_record_id().to_string()
+    var rb = b.value().record.as_record_id().to_string()
+    assert_true(
+        (ra == "live_wss:a" and rb == "live_wss:b") or (ra == "live_wss:b" and rb == "live_wss:a")
+    )
     client.kill(id)
 
 
