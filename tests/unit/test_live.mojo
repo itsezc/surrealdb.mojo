@@ -111,6 +111,39 @@ def test_a_timeout_ends_the_wait_while_other_notifications_stream_in():
     tcp_close(fds[1])
 
 
+def test_a_frame_already_on_the_socket_is_finished_after_the_deadline():
+    """With a 0 timeout, one 4 KB read left a larger notification half
+    read, so poll_notifications() missed it although it had all arrived."""
+    var fds = List[Int32](length=2, fill=0)
+    assert_equal(external_call["socketpair", Int32](Int32(1), Int32(1), Int32(0), fds.unsafe_ptr()), 0)
+    var body = Value.object()
+    body.put("blob", String("x") * 6000)
+    var inner = Value.object()
+    inner.put("id", Value(Uuid(_QID)))
+    inner.put("action", String("CREATE"))
+    inner.put("record", Value(RecordId("person", "a")))
+    inner.put("result", body)
+    var message = Value.object()
+    message.put("result", inner)
+    var payload = encode_value(message)
+    var frame = List[UInt8]()
+    frame.append(UInt8(0x82))
+    frame.append(UInt8(126))
+    frame.append(UInt8(len(payload) >> 8))
+    frame.append(UInt8(len(payload) & 0xFF))
+    frame.extend(payload.copy())
+    tcp_write_all(fds[1], Span(frame))
+    var ws = WebSocketTransport("ws://127.0.0.1:9/rpc")
+    ws.fd = fds[0]
+    ws.connected = True
+    var got = ws.next_notification(0, Optional(String(_QID)))
+    assert_true(got.__bool__())
+    assert_equal(got.value().result["blob"].as_string().byte_length(), 6000)
+    ws.connected = False
+    tcp_close(fds[0])
+    tcp_close(fds[1])
+
+
 def test_a_dropped_connection_is_not_silently_reopened():
     """After the peer went away, the next request opened a new socket with
     none of the session's namespace, database or authentication."""
