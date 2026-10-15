@@ -9,6 +9,7 @@ from std.collections import List, Optional
 
 from ..errors import fail_connection, fail_unsupported_feature
 from ..cbor.codec import CborCodec
+from ..json.value import decode_json_value
 from ._socket import (
     tcp_close,
     tcp_connect_fd,
@@ -345,7 +346,12 @@ struct WebSocketTransport(Copyable, Movable):
 
     def _is_error(self, payload: List[UInt8]) -> Bool:
         if self.format == "json":
-            return String(unsafe_from_utf8=Span(payload)).find('"error":') >= 0
+            # Only the top-level key counts: a notification's record may
+            # well have an `error` field of its own.
+            try:
+                return decode_json_value(payload).contains("error")
+            except:
+                return False
         return _cbor_has_key(payload, "error")
 
     def _queue_notification(mut self, var payload: List[UInt8]):
