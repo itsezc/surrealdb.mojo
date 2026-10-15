@@ -514,9 +514,17 @@ struct Value(Copyable, Movable, Sized, Stringable):
             or len(self._keys) != len(other._keys)
         ):
             return False
-        for i in range(len(self._keys)):
-            if self._keys[i] != other._keys[i]:
-                return False
+        if self.kind == ValueKind.OBJECT:
+            # Field order carries no meaning: match fields by name.
+            for i in range(len(self._keys)):
+                var found = False
+                for j in range(len(other._keys)):
+                    if other._keys[j] == self._keys[i]:
+                        found = self._items[i] == other._items[j]
+                        break
+                if not found:
+                    return False
+            return True
         for i in range(len(self._items)):
             if not (self._items[i] == other._items[i]):
                 return False
@@ -658,18 +666,14 @@ fn _is_ident_byte(c: Int) -> Bool:
 
 fn escape_ident(name: String) -> String:
     """Renders `name` as a SurrealQL identifier: bare when it is made only of
-    ASCII letters, digits and `_` and is not all digits, otherwise in
-    backticks with `` ` `` and `\\` escaped."""
+    ASCII letters, digits and `_` and does not start with a digit, otherwise
+    in backticks with `` ` `` and `\\` escaped."""
     var bytes = name.as_bytes()
-    var simple = len(bytes) > 0
-    var all_digits = True
+    var simple = len(bytes) > 0 and (Int(bytes[0]) < 0x30 or Int(bytes[0]) > 0x39)
     for b in bytes:
-        var c = Int(b)
-        if not _is_ident_byte(c):
+        if not _is_ident_byte(Int(b)):
             simple = False
-        if c < 0x30 or c > 0x39:
-            all_digits = False
-    if simple and not all_digits:
+    if simple:
         return name
     var out = String("`")
     var start = 0
@@ -846,8 +850,19 @@ def parse_datetime(text: String) -> DateTime:
             v = v * 10 + (c - 0x30)
         return v
 
+    @parameter
+    fn expect(at: Int, c: Int) raises:
+        if at >= n or Int(b[at]) != c:
+            raise Error("invalid datetime: " + text)
+
     if n < 20:
         raise Error("invalid datetime: " + text)
+    expect(4, 0x2D)  # '-'
+    expect(7, 0x2D)
+    if Int(b[10]) != 0x54 and Int(b[10]) != 0x74:  # 'T' / 't'
+        raise Error("invalid datetime: " + text)
+    expect(13, 0x3A)  # ':'
+    expect(16, 0x3A)
     var year = digits(0, 4)
     var month = digits(5, 2)
     var day = digits(8, 2)
@@ -868,6 +883,7 @@ def parse_datetime(text: String) -> DateTime:
         i += 1
     elif i < n and (Int(b[i]) == 0x2B or Int(b[i]) == 0x2D):  # '+' / '-'
         var sign = 1 if Int(b[i]) == 0x2B else -1
+        expect(i + 3, 0x3A)
         offset = sign * (digits(i + 1, 2) * 3_600 + digits(i + 4, 2) * 60)
         i += 6
     else:
