@@ -3,7 +3,7 @@ from std.collections import List, Optional
 
 from surrealdb.rpc import RequestBuilder
 from surrealdb.cbor import CborCodec, decode_value
-from surrealdb.value import Value, ValueKind
+from surrealdb.value import Duration, Value, ValueKind
 
 
 def test_request_ids_increment():
@@ -106,12 +106,23 @@ def test_query_json_format_bindings():
     vars.put("x", 5)
     var req = builder.query("RETURN $x;", vars)
     assert_equal(String(unsafe_from_utf8=Span(req.params[1])), '{"x":5}')
+    # Typed values would arrive as strings over JSON, so they are refused.
+    var typed = Value.object()
+    typed.put("d", Value(Duration(90, 0)))
+    with assert_raises(contains="CBOR"):
+        _ = builder.query("RETURN $d;", typed)
 
 
 def test_query_rejects_bad_bindings():
     var builder = RequestBuilder()
     with assert_raises(contains="not valid JSON"):
         _ = builder.query("RETURN $x;", "{x: 5")
+    # Numbers must follow the JSON grammar.
+    for bad in ['{"x":01}', '{"x":1.}', '{"x":-}', '{"x":1e}', '{"x":.5}', '{"x":+1}']:
+        with assert_raises(contains="not valid JSON"):
+            _ = builder.query("RETURN $x;", bad)
+    var ok = builder.query("RETURN $x;", '{"x":-0.5e+3}')
+    assert_true(len(ok.params) == 2)
     # A raw newline inside a JSON string is not valid JSON.
     with assert_raises(contains="not valid JSON"):
         _ = builder.query("RETURN $x;", '{"x":"a\nb"}')
