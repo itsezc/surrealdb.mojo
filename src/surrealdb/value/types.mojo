@@ -143,6 +143,9 @@ struct Duration(Copyable, Movable):
             if per_second > 0:
                 add = amount // per_second
                 nanos += (amount % per_second) * (NANOS // per_second)
+                # Carry whole seconds now, so the carry is range-checked too.
+                add += nanos // NANOS
+                nanos = nanos % NANOS
             else:
                 if amount > Int.MAX // multiplier:
                     raise Error("duration out of range: " + text)
@@ -150,8 +153,6 @@ struct Duration(Copyable, Movable):
             if seconds > Int.MAX - add:
                 raise Error("duration out of range: " + text)
             seconds += add
-        seconds += nanos // NANOS
-        nanos = nanos % NANOS
         return Duration(seconds, nanos)
 
 
