@@ -27,18 +27,55 @@ def parse_target(thing: String) -> Value:
     if len(table) == 0 or len(key) == 0:
         fail_serialization("invalid record id '" + thing + "'")
     if key.startswith("`") and key.endswith("`") and len(key) >= 2:
-        return Value.record_id(table, Value.string(String(key[1 : len(key) - 1])))
+        return Value.record_id(table, Value.string(_unescape(String(key[1 : len(key) - 1]))))
     if key.startswith("⟨") and key.endswith("⟩"):
         var open_len = len("⟨")
-        return Value.record_id(table, Value.string(String(key[open_len : len(key) - open_len])))
-    var digits = True
-    for i in range(len(key)):
-        var c = Int(key.as_bytes()[i])
-        if not (c >= 0x30 and c <= 0x39) and not (i == 0 and c == 0x2D and len(key) > 1):
-            digits = False
-    if digits and len(key) <= 18:
-        return Value.record_id(table, Value.integer(atol(key)))
+        return Value.record_id(
+            table, Value.string(_unescape(String(key[open_len : len(key) - open_len])))
+        )
+    var number = _parse_i64(key)
+    if number:
+        return Value.record_id(table, Value.integer(number.value()))
     return Value.record_id(table, Value.string(key))
+
+
+fn _unescape(text: String) -> String:
+    """Drops the backslash from each `\\x` escape inside a quoted key."""
+    var bytes = text.as_bytes()
+    var out = List[UInt8](capacity=len(bytes))
+    var i = 0
+    while i < len(bytes):
+        if Int(bytes[i]) == 0x5C and i + 1 < len(bytes):
+            i += 1
+        out.append(bytes[i])
+        i += 1
+    return String(unsafe_from_utf8=Span(out))
+
+
+fn _parse_i64(text: String) -> Optional[Int]:
+    """`text` as a signed 64-bit integer, or None if it is not one (including
+    when it is out of range)."""
+    var bytes = text.as_bytes()
+    var negative = len(bytes) > 0 and Int(bytes[0]) == 0x2D
+    var start = 1 if negative else 0
+    if len(bytes) == start or len(bytes) - start > 19:
+        return None
+    # Accumulate as a negative number so that Int.MIN fits.
+    var value = 0
+    for i in range(start, len(bytes)):
+        var c = Int(bytes[i])
+        if c < 0x30 or c > 0x39:
+            return None
+        var digit = c - 0x30
+        # value * 10 - digit must stay >= -9223372036854775808.
+        if value < -922337203685477580 or (value == -922337203685477580 and digit > 8):
+            return None
+        value = value * 10 - digit
+    if negative:
+        return Optional(value)
+    if value == Int.MIN:
+        return None
+    return Optional(-value)
 
 
 def render_target(target: Value) -> String:
