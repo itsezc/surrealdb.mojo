@@ -126,9 +126,12 @@ if obj["ttl"].kind == ValueKind.DURATION:
     print(obj["ttl"].to_string())          # 1m30s
 ```
 
-Over CBOR every type round-trips exactly. JSON has no type tags, so
-values come back as plain JSON types and SurrealDB-specific values are
-sent as text.
+Over CBOR every type round-trips exactly. JSON has no type tags:
+results come back as plain JSON types (a record id or datetime as a
+string), and query variables and CRUD data may only hold null, booleans,
+numbers, strings, arrays and objects. Anything else, including NONE,
+raises a `SerializationError`; use CBOR (the default) to send typed
+values.
 
 ## Running queries
 
@@ -138,7 +141,9 @@ statement failed; `value()` gives the whole RPC result; a failed RPC
 raises from both.
 
 ```mojo
-var resp = client.query("SELECT * FROM person WHERE age > $min;", vars)
+var bindings = Value.object()
+bindings.put("min", 18)
+var resp = client.query("SELECT * FROM person WHERE age > $min;", bindings)
 for person in resp.take(0).items():
     print(person["name"].as_string())
 ```
