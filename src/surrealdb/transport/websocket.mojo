@@ -58,6 +58,9 @@ struct WebSocketTransport(Copyable, Movable):
 
     var endpoint: String
     var format: String
+    # The subprotocol the server chose: "cbor.2", "cbor" or "json". Empty
+    # until the handshake.
+    var protocol: String
     var fd: Int32
     # Both 0 unless wss:// is in use, in which case I/O routes through
     # SSL_write / SSL_read.
@@ -80,6 +83,7 @@ struct WebSocketTransport(Copyable, Movable):
     ):
         self.endpoint = endpoint
         self.format = format
+        self.protocol = String("")
         self.fd = Int32(-1)
         self.tls_ssl = 0
         self.tls_ctx = 0
@@ -164,11 +168,20 @@ struct WebSocketTransport(Copyable, Movable):
         self.connected = True
         self.opened = True
 
-    def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
+    def wire_format(mut self) -> String:
+        """Opens the connection if needed and returns the subprotocol the
+        server chose: "cbor.2", "cbor" or "json"."""
+        self._open()
+        return self.protocol
+
+    def _open(mut self):
         if not self.connected:
             if self.opened:
                 fail_connection("websocket connection is closed; connect the client again")
             self.connect()
+
+    def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
+        self._open()
 
         var request_id = self._peek_request_id(payload)
 
@@ -324,7 +337,9 @@ struct WebSocketTransport(Copyable, Movable):
         # A fresh random key per connection, checked against the server's
         # Sec-WebSocket-Accept below (RFC 6455 section 4.1).
         var key = base64_encode(Span(random_bytes(16)))
-        var protocol = String("json") if self.format == "json" else String("cbor")
+        # cbor.2 first: a 4.0 server picks it, and older ones fall back to
+        # plain cbor.
+        var protocol = String("json") if self.format == "json" else String("cbor.2, cbor")
         var req = String("GET ") + path + " HTTP/1.1\r\n"
         req += "Host: " + host + ":" + String(port) + "\r\n"
         req += "Upgrade: websocket\r\n"
@@ -357,7 +372,11 @@ struct WebSocketTransport(Copyable, Movable):
         for i in range(header_end - 4):
             head_bytes.append(raw[i])
         try:
-            check_handshake_response(String(unsafe_from_utf8=Span(head_bytes)), key, protocol)
+            var chosen = check_handshake_response(String(unsafe_from_utf8=Span(head_bytes)), key, protocol)
+            # A server that names no subprotocol speaks what the URL implies.
+            if len(chosen) == 0:
+                chosen = String("json") if self.format == "json" else String("cbor")
+            self.protocol = chosen
         except e:
             fail_connection(String(e))
 
@@ -447,7 +466,7 @@ struct WebSocketTransport(Copyable, Movable):
             if self.format == "json":
                 message = decode_json_value(payload)
             else:
-                message = decode_value(payload)
+                message = decode_value(payload, self.protocol == "cbor.2")
         except:
             return False
         if not message.is_object() or message.contains("error"):

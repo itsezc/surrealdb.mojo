@@ -40,6 +40,9 @@ struct _ClientState(Movable):
     var cbor: CborCodec
     var json: JsonCodec
     var format: String
+    # What the server agreed to: "cbor.2", "cbor" or "json"; empty until
+    # asked (see AsyncSurrealClient.wire_format).
+    var wire: String
 
     var namespace: Optional[String]
     var database: Optional[String]
@@ -64,6 +67,7 @@ struct _ClientState(Movable):
         self.cbor = CborCodec()
         self.json = JsonCodec()
         self.format = "cbor"
+        self.wire = String("")
 
         self.namespace = None
         self.database = None
@@ -102,6 +106,16 @@ struct AsyncSurrealClient(Copyable, Movable):
         self._s[].connected = True
         # Variables set on an earlier connection don't carry over.
         self._s[].http_vars = Value.object()
+        self._s[].wire = String("")
+        self._s[].cbor.cbor2 = False
+        self._s[].request_builder.cbor.cbor2 = False
+        # Agree on cbor.2 before any request is encoded. A server that isn't
+        # reachable yet is asked again before the first request, which is
+        # then sent as plain cbor (a subset of cbor.2).
+        try:
+            _ = self.wire_format()
+        except:
+            pass
 
         # A WebSocket connection holds its own state, so apply the options
         # now. HTTP sends them as headers on every request instead.
@@ -143,6 +157,23 @@ struct AsyncSurrealClient(Copyable, Movable):
 
     def is_connected(self) -> Bool:
         return self._s[].connected
+
+    def wire_format(mut self) -> String:
+        """The format requests and replies use: "cbor.2" (SurrealDB 4.0,
+        which carries sized numbers such as `5u8` and `1.5f32` as their
+        own kinds), "cbor" (servers before 4.0, which widen them) or
+        "json". With the CBOR format the SDK offers cbor.2 and falls back
+        to cbor. Asks the server the first time, over HTTP with a
+        `version` request."""
+        if len(self._s[].wire) == 0:
+            if not self._s[].connected or not self._s[].active_engine:
+                fail_connection("client is not connected")
+            var wire = self._s[].active_engine.value().wire_format()
+            var cbor2 = wire == "cbor.2"
+            self._s[].cbor.cbor2 = cbor2
+            self._s[].request_builder.cbor.cbor2 = cbor2
+            self._s[].wire = wire
+        return self._s[].wire
 
     def capabilities(self) -> EngineCapabilities:
         if self._s[].active_engine:
@@ -464,7 +495,7 @@ struct AsyncSurrealClient(Copyable, Movable):
             if self._s[].format == "json":
                 value = decode_json_value(value_cbor)
             else:
-                value = decode_value(value_cbor)
+                value = decode_value(value_cbor, self._s[].cbor.cbor2)
             self._s[].http_vars.put(name, value)
             return
         _check(self._send(self._s[].request_builder.let_var(name, value_cbor^, session=session)))
@@ -566,7 +597,7 @@ struct AsyncSurrealClient(Copyable, Movable):
             if self._s[].format == "json":
                 creds = decode_json_value(credentials)
             else:
-                creds = decode_value(credentials)
+                creds = decode_value(credentials, self._s[].cbor.cbor2)
         except:
             return None
         if not creds.is_object():
@@ -777,6 +808,7 @@ struct AsyncSurrealClient(Copyable, Movable):
         if not self._s[].connected:
             fail_connection("client is not connected")
 
+        _ = self.wire_format()
         var payload: List[UInt8]
         if self._s[].format == "json":
             payload = self._s[].json.encode_rpc_request(request)

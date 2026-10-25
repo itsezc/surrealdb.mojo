@@ -27,6 +27,28 @@ jobs:
       - name: Unit tests
         run: pixi run test-unit
 
+  conformance:
+    # The CBOR test vectors of surrealdb-protocol, fetched from the pinned
+    # tag in scripts/run_conformance.sh.
+    name: conformance (${{ matrix.os }})
+    needs: build-and-test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pixi
+        uses: prefix-dev/setup-pixi@ba3bb36eb2066252b2363392b7739741bb777659 # v0.8.1
+        with:
+          environments: conformance
+
+      - name: Conformance vectors
+        run: pixi run -e conformance test-conformance
+
   integration:
     name: integration (${{ matrix.os }}, surrealdb ${{ matrix.surrealdb }})
     needs: build-and-test

@@ -14,7 +14,7 @@ preview = ["pixi-build"]
 
 [tasks]
 check = "mkdir -p build && mojo package src/surrealdb -o build/surrealdb.mojopkg"
-test-unit = "mojo run -I src tests/unit/test_cbor.mojo && mojo run -I src tests/unit/test_json.mojo && mojo run -I src tests/unit/test_rpc.mojo && mojo run -I src tests/unit/test_errors.mojo && mojo run -I src tests/unit/test_engine.mojo && mojo run -I src tests/unit/test_query_builder.mojo && mojo run -I src tests/unit/test_value_encoder.mojo && mojo run -I src tests/unit/test_value_decoder.mojo && mojo run -I src tests/unit/test_value.mojo && mojo run -I src tests/unit/test_events.mojo && mojo run -I src tests/unit/test_ws_frame.mojo && mojo run -I src tests/unit/test_version.mojo && mojo run -I src tests/unit/test_client.mojo && mojo run -I src tests/unit/test_live.mojo"
+test-unit = "mojo run -I src tests/unit/test_cbor.mojo && mojo run -I src tests/unit/test_cbor2.mojo && mojo run -I src tests/unit/test_json.mojo && mojo run -I src tests/unit/test_rpc.mojo && mojo run -I src tests/unit/test_errors.mojo && mojo run -I src tests/unit/test_engine.mojo && mojo run -I src tests/unit/test_query_builder.mojo && mojo run -I src tests/unit/test_value_encoder.mojo && mojo run -I src tests/unit/test_value_decoder.mojo && mojo run -I src tests/unit/test_value.mojo && mojo run -I src tests/unit/test_events.mojo && mojo run -I src tests/unit/test_ws_frame.mojo && mojo run -I src tests/unit/test_version.mojo && mojo run -I src tests/unit/test_client.mojo && mojo run -I src tests/unit/test_live.mojo"
 test-integration = "./scripts/run_integration.sh"
 test-integration-https = "./scripts/run_integration_https.sh"
 bench = "mojo run -I src tests/benchmarks/bench_cbor.mojo"
@@ -28,3 +28,13 @@ mojo = ">=0.26.1.0,<0.26.2.0"
 # must be present in the pixi environment for both `mojo run` and
 # `mojo build`.
 openssl = ">=3.0,<4"
+
+# The conformance vectors are YAML; bun converts them for the Mojo runner.
+[feature.conformance.dependencies]
+bun = ">=1.3,<2"
+
+[feature.conformance.tasks]
+test-conformance = "./scripts/run_conformance.sh"
+
+[environments]
+conformance = ["conformance"]

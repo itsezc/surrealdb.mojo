@@ -103,12 +103,13 @@ def try_parse_frame(buf: List[UInt8]) -> Optional[ParsedFrame]:
     return Optional(ParsedFrame(opcode, payload^, offset + payload_len))
 
 
-def check_handshake_response(head: String, key: String, protocol: String):
+def check_handshake_response(head: String, key: String, offered: String) -> String:
     """Validates the server's reply to an upgrade request sent with
-    `Sec-WebSocket-Key: key` (RFC 6455 section 4.1). `head` is the status
-    line and headers. Raises unless the status is 101, the upgrade headers
-    are present, Sec-WebSocket-Accept matches the key, and any subprotocol
-    is the one requested."""
+    `Sec-WebSocket-Key: key` and `Sec-WebSocket-Protocol: offered` (RFC 6455
+    section 4.1). `head` is the status line and headers. Raises unless the
+    status is 101, the upgrade headers are present, Sec-WebSocket-Accept
+    matches the key, and any subprotocol is one of those offered. Returns
+    the chosen subprotocol, or "" if the server named none."""
     var lines = head.split("\r\n")
     if len(lines) == 0:
         raise Error("websocket handshake: empty response")
@@ -153,8 +154,12 @@ def check_handshake_response(head: String, key: String, protocol: String):
         raise Error("websocket handshake: missing Upgrade/Connection headers")
     if accept != websocket_accept(key):
         raise Error("websocket handshake: Sec-WebSocket-Accept does not match the key")
-    if len(chosen) > 0 and chosen != protocol:
-        raise Error(
-            "websocket handshake: server chose subprotocol '" + chosen
-            + "', requested '" + protocol + "'"
-        )
+    if len(chosen) == 0:
+        return chosen
+    for protocol in offered.split(","):
+        if String(protocol).strip() == chosen:
+            return chosen
+    raise Error(
+        "websocket handshake: server chose subprotocol '" + chosen
+        + "', requested '" + offered + "'"
+    )

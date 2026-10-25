@@ -150,11 +150,12 @@ def _build_request_head(
     namespace: Optional[String],
     database: Optional[String],
     content_type: String,
+    accept: String,
 ) -> String:
     var head = String("POST ") + url.path + " HTTP/1.1\r\n"
     head += "Host: " + url.host + ":" + String(url.port) + "\r\n"
     head += "Content-Type: " + content_type + "\r\n"
-    head += "Accept: " + content_type + "\r\n"
+    head += "Accept: " + accept + "\r\n"
     head += "Content-Length: " + String(body_len) + "\r\n"
     head += "Connection: close\r\n"
     if auth_header:
@@ -268,14 +269,18 @@ def http_post_cbor(
     timeout_ms: Int,
     tls_insecure: Bool = False,
     content_type: String = "application/cbor",
-) -> Tuple[Int, List[UInt8]]:
-    """Connection: close + Content-Length framing only. No chunked encoding."""
+    accept: String = "",
+) -> Tuple[Int, List[UInt8], String]:
+    """Connection: close + Content-Length framing only. No chunked encoding.
+    `accept` defaults to `content_type`. Returns the status, the body and
+    the response's Content-Type ("" if absent)."""
     var timeout_s = timeout_ms // 1000
     if timeout_s < 1:
         timeout_s = 1
 
     var head = _build_request_head(
-        url, len(body), auth_header, namespace, database, content_type
+        url, len(body), auth_header, namespace, database, content_type,
+        accept if len(accept) > 0 else content_type,
     )
 
     var raw: List[UInt8]
@@ -287,7 +292,7 @@ def http_post_cbor(
     var header_end = _find_double_crlf(raw)
     if header_end < 0:
         fail_protocol("http response has no header terminator")
-        return Tuple(-1, List[UInt8]())
+        return Tuple(-1, List[UInt8](), String(""))
 
     var status_eol = -1
     for i in range(header_end - 4):
@@ -296,7 +301,7 @@ def http_post_cbor(
             break
     if status_eol < 0:
         fail_protocol("http response has malformed status line")
-        return Tuple(-1, List[UInt8]())
+        return Tuple(-1, List[UInt8](), String(""))
 
     var status_bytes = List[UInt8](capacity=status_eol)
     for i in range(status_eol):
@@ -323,4 +328,5 @@ def http_post_cbor(
         for i in range(header_end, len(raw)):
             body_out.append(raw[i])
 
-    return Tuple(status, body_out^)
+    var response_type = _header_value(head_str, "content-type")
+    return Tuple(status, body_out^, response_type.value() if response_type else String(""))

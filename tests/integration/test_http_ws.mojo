@@ -331,6 +331,59 @@ def test_query_error_statement_raises():
     assert_true(raised)
 
 
+# ---------- cbor.2 ----------
+
+
+def _sized_vars() -> Value:
+    var vars = Value.object()
+    vars.put("a", Value.sized_int(ValueKind.U8, 200))
+    vars.put("b", Value.sized_float(ValueKind.F32, 1.5))
+    vars.put("c", Value.u64(UInt64.MAX))
+    return vars^
+
+
+def _check_sized_numbers(mut client: AsyncSurrealClient):
+    var wire = client.wire_format()
+    assert_true(wire == "cbor.2" or wire == "cbor")
+    var out = client.query("RETURN [$a, $b, $c];", _sized_vars()).take(0)
+    assert_true(out[0].as_int() == 200)
+    assert_true(out[1].as_float() == 1.5)
+    if wire == "cbor":
+        # A server before 4.0: the SDK sent them widened, the u64 as a
+        # decimal.
+        assert_true(out[2].as_decimal().value == "18446744073709551615")
+        print("    skipped the cbor.2 checks: the server answered in plain cbor")
+        return
+    # cbor.2 keeps each kind both ways.
+    assert_true(out[0].kind == ValueKind.U8)
+    assert_true(out[1].kind == ValueKind.F32)
+    assert_true(out[2].kind == ValueKind.U64 and out[2].as_u64() == UInt64.MAX)
+    var lit = client.query("RETURN [-128i8, 65504f16, 0.1f32, t:[5u8, 1.5f32]];").take(0)
+    assert_true(lit[0].kind == ValueKind.I8 and lit[0].as_int() == -128)
+    assert_true(lit[1].kind == ValueKind.F16 and lit[1].as_float() == 65504.0)
+    assert_true(lit[2].kind == ValueKind.F32 and lit[2].as_float() == 0.10000000149011612)
+    assert_true(lit[3].record_key()[0].kind == ValueKind.U8)
+
+
+def test_http_sized_numbers():
+    var client = _http_client_root()
+    _check_sized_numbers(client)
+
+
+def test_ws_sized_numbers():
+    var client = _ws_client_root()
+    _check_sized_numbers(client)
+
+
+def test_wire_format_agrees_across_transports():
+    var http = _http_client_root()
+    var ws = _ws_client_root()
+    assert_true(http.wire_format() == ws.wire_format())
+    var json = AsyncSurrealClient()
+    _ = json.connect(_http_url(), ConnectOptions(format=RpcFormat.JSON))
+    assert_true(json.wire_format() == "json")
+
+
 # ---------- Bindings ----------
 
 

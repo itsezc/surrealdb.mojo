@@ -166,35 +166,55 @@ def _response(accept: String, protocol: String = "cbor", status: String = "101 S
 
 
 def test_handshake_accepts_valid_response():
-    check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), _KEY, "cbor")
-    check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol=""), _KEY, "cbor")
+    _ = check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), _KEY, "cbor")
+    _ = check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol=""), _KEY, "cbor")
+
+
+def test_handshake_returns_the_chosen_subprotocol():
+    """The SDK offers cbor.2 and cbor; a 4.0 server picks cbor.2, an older
+    one cbor."""
+    var offered = String("cbor.2, cbor")
+    assert_equal(
+        check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol="cbor.2"), _KEY, offered),
+        "cbor.2",
+    )
+    assert_equal(
+        check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol="cbor"), _KEY, offered),
+        "cbor",
+    )
+    assert_equal(
+        check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol=""), _KEY, offered),
+        "",
+    )
+    with assert_raises(contains="subprotocol"):
+        _ = check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol="json"), _KEY, offered)
 
 
 def test_handshake_rejects_bad_responses():
     with assert_raises(contains="Sec-WebSocket-Accept"):
-        check_handshake_response(_response("AAAAAAAAAAAAAAAAAAAAAAAAAAA="), _KEY, "cbor")
+        _ = check_handshake_response(_response("AAAAAAAAAAAAAAAAAAAAAAAAAAA="), _KEY, "cbor")
     with assert_raises(contains="handshake failed"):
-        check_handshake_response(
+        _ = check_handshake_response(
             _response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", status="200 OK 101"), _KEY, "cbor"
         )
     with assert_raises(contains="subprotocol"):
-        check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol="json"), _KEY, "cbor")
+        _ = check_handshake_response(_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", protocol="json"), _KEY, "cbor")
     # "upgrade" must be a token of Connection, not a substring.
     with assert_raises(contains="Upgrade"):
-        check_handshake_response(
+        _ = check_handshake_response(
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: notupgrade\r\n"
             + "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
             _KEY,
             "cbor",
         )
-    check_handshake_response(
+    _ = check_handshake_response(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket, foo\r\nConnection: keep-alive, Upgrade\r\n"
         + "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
         _KEY,
         "cbor",
     )
     # Repeated field lines are one combined list.
-    check_handshake_response(
+    _ = check_handshake_response(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nUpgrade: h2c\r\n"
         + "Connection: Upgrade\r\nConnection: keep-alive\r\n"
         + "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
@@ -202,7 +222,7 @@ def test_handshake_rejects_bad_responses():
         "cbor",
     )
     with assert_raises(contains="Upgrade"):
-        check_handshake_response(
+        _ = check_handshake_response(
             "HTTP/1.1 101 Switching Protocols\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
             _KEY,
             "cbor",

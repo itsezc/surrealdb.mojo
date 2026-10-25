@@ -7,8 +7,13 @@ from .value_codec import decode_value
 
 
 struct CborCodec(Copyable, Movable):
-    def __init__(out self):
-        pass
+    # The cbor.2 dialect: sized numbers travel as tags 180 to 188. Set once
+    # the server has agreed to it (WebSocket subprotocol `cbor.2`, HTTP
+    # `application/cbor; v=2`).
+    var cbor2: Bool
+
+    def __init__(out self, cbor2: Bool = False):
+        self.cbor2 = cbor2
 
     def encode_rpc_request(self, request: RpcRequest) -> List[UInt8]:
         var out = List[UInt8]()
@@ -54,7 +59,7 @@ struct CborCodec(Copyable, Movable):
 
         var head = self._read_head(payload, 0)
         if head[0] != 5:
-            _set_result(response, payload)
+            _set_result(response, payload, self.cbor2)
             return response^
 
         var pairs = head[2]
@@ -84,7 +89,7 @@ struct CborCodec(Copyable, Movable):
         if decoded_result:
             var raw = decoded_result.value().copy()
             response.result_raw = raw.copy()
-            _set_result(response, raw)
+            _set_result(response, raw, self.cbor2)
         else:
             response.result = Optional(String("NONE"))
         return response^
@@ -94,7 +99,7 @@ struct CborCodec(Copyable, Movable):
         if len(payload) == 0:
             return "NULL"
         try:
-            return decode_value(payload).to_string()
+            return decode_value(payload, self.cbor2).to_string()
         except e:
             return "<undecodable: " + String(e) + ">"
 
@@ -384,9 +389,9 @@ struct CborCodec(Copyable, Movable):
         return out^
 
 
-def _set_result(mut response: RpcResponse, payload: List[UInt8]):
+def _set_result(mut response: RpcResponse, payload: List[UInt8], cbor2: Bool):
     try:
-        response.result_value = decode_value(payload)
+        response.result_value = decode_value(payload, cbor2)
         response.result = Optional(response.result_value.to_string())
     except e:
         response.decode_error = Optional("could not decode CBOR result: " + String(e))

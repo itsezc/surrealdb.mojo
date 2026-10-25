@@ -105,12 +105,12 @@ def test_decode_renders_none_tag_as_keyword():
 
 
 def test_decode_renders_uuid_tags():
-    """Both UUID forms render as a SurrealQL uuid literal."""
+    """Tag 37 renders as a SurrealQL uuid literal. The text form, tag 9, is
+    refused, as SurrealDB 4.0 refuses it."""
     var codec = CborCodec()
     var text = String("550e8400-e29b-41d4-a716-446655440000")
-    assert_equal(
-        codec.decode_value_to_string(codec.encode_tagged_text(9, text)),
-        "u'" + text + "'",
+    assert_true(
+        codec.decode_value_to_string(codec.encode_tagged_text(9, text)).startswith("<undecodable")
     )
     var raw = List[UInt8]()
     for b in [0x55, 0x0E, 0x84, 0x00, 0xE2, 0x9B, 0x41, 0xD4, 0xA7, 0x16, 0x44, 0x66, 0x55, 0x44, 0x00, 0x00]:

@@ -46,6 +46,17 @@ struct ActiveEngine(Copyable, Movable):
             raise Error("ActiveEngine: websocket transport not initialized")
         return self.websocket.value().round_trip(payload)
 
+    def wire_format(mut self) -> String:
+        """The format the server agreed to: "cbor.2", "cbor" or "json".
+        Opens the connection, or asks the server, the first time."""
+        if self.kind == EngineType.HTTP:
+            if not self.http:
+                raise Error("ActiveEngine: http transport not initialized")
+            return self.http.value().wire_format()
+        if not self.websocket:
+            raise Error("ActiveEngine: websocket transport not initialized")
+        return self.websocket.value().wire_format()
+
     def set_http_state(
         mut self,
         auth_header: Optional[String],

@@ -17,7 +17,8 @@ third-party Mojo dependencies; TLS goes through a thin OpenSSL FFI.
 * A `Value` type for everything SurrealDB returns and accepts: none,
   null, booleans, integers, floats, decimals, strings, bytes, durations,
   datetimes, UUIDs, tables, record ids, ranges, files, geometries,
-  arrays, sets and objects. Results decode into `Value`; query
+  arrays, sets and objects, plus SurrealDB 4.0's sized numbers (`i8`
+  to `u64`, `f16`, `f32`). Results decode into `Value`; query
   variables and record data are sent as `Value`s. Futures (CBOR tag
   15) are not decoded; SurrealDB 3.x and 4.0 don't send them.
 * Queries with bound variables, and `create`, `select`, `update`,
@@ -125,6 +126,13 @@ obj.put("owner", Value(Uuid.v4()))
 if obj["ttl"].kind == ValueKind.DURATION:
     print(obj["ttl"].to_string())          # 1m30s
 ```
+
+Sized numbers are their own kinds (`ValueKind.U8`, `ValueKind.F32` and so
+on). Build one with `Value.sized_int(ValueKind.U8, 5)`,
+`Value.sized_float(ValueKind.F32, 1.5)` or, for a u64 above `Int.MAX`,
+`Value.u64(n)`. `as_int()` and `as_float()` read them as plain numbers,
+and `as_u64()` reads any u64. A `5u8` and a `5` are different `Value`s,
+though the server compares them equal.
 
 Over CBOR every type round-trips exactly. JSON has no type tags:
 results come back as plain JSON types (a record id or datetime as a
@@ -278,6 +286,21 @@ changes the `Surreal-NS` and `Surreal-DB` headers.
 to read on the wire but loses the types, as described under
 [Values](#values).
 
+With CBOR the SDK offers `cbor.2`, the dialect SurrealDB 4.0 adds for
+the sized numbers, and falls back to plain `cbor` on older servers. Over
+WebSocket it offers both subprotocols in the handshake. Over HTTP it sends
+one `version` request with `Accept: application/cbor; v=2` and reads the
+reply's Content-Type; if the server can't be reached at `connect()`, it
+asks before the first request instead. `client.wire_format()` returns
+the result: `"cbor.2"`, `"cbor"` or `"json"`. Plain `cbor` and JSON carry
+sized numbers widened: as an int, a float, or a decimal for a u64 above
+`Int.MAX`.
+
+The decoder is as strict as SurrealDB 4.0's. It refuses the text-form
+tags 0, 9 and 13 (the SDK sends tags 12, 37 and 14 instead, which
+every server since 1.5.0 reads), integers outside i64, duplicate map keys,
+and tag 6 around anything but null.
+
 ## Engines
 
 `ActiveEngine` holds the engine for the URL scheme: `HttpTransport` or
@@ -310,6 +333,7 @@ pixi run check                    # build build/surrealdb.mojopkg
 pixi run test-unit                # unit tests
 pixi run test-integration         # HTTP and WebSocket tests against a local SurrealDB
 pixi run test-integration-https   # HTTPS tests with a self-signed certificate
+pixi run -e conformance test-conformance   # surrealdb-protocol CBOR test vectors
 pixi run bench                    # CBOR benchmark
 pixi run fmt                      # mojo format
 ```
@@ -323,6 +347,16 @@ set `SURREAL_HOST`:
 ```bash
 SURREAL_HOST=127.0.0.1:8000 pixi run mojo run -I src tests/integration/test_http_ws.mojo
 ```
+
+`test-conformance` runs the CBOR test vectors of
+[surrealdb-protocol](https://github.com/surrealdb/surrealdb-protocol)
+v0.14.0 (`spec/vectors/cbor.yaml` and `cbor2.yaml`) through the codec, as
+plain `cbor` and as `cbor.2`. `scripts/run_conformance.sh` clones the
+pinned tag into `build/` at test time, so the vectors aren't copied into
+this repository, and bun converts the YAML for the Mojo runner. Vectors
+the SDK doesn't pass yet are listed in
+`tests/conformance/known_failures.txt`. The cbor.2 integration checks are
+skipped when the server answers in plain `cbor`.
 
 ## Repository layout
 
@@ -340,7 +374,8 @@ src/surrealdb/
   types.mojo      ConnectOptions, RpcRequest, RpcResponse
 tests/unit/       Unit tests
 tests/integration/  Tests against a running SurrealDB
-scripts/          Integration runners
+tests/conformance/  surrealdb-protocol test vector runner
+scripts/          Integration and conformance runners
 ```
 
 ## Compatibility

@@ -120,7 +120,7 @@ struct RequestBuilder(Copyable, Movable):
         if self._is_json():
             var text = encode_json_value(v)
             return List[UInt8](text.as_bytes())
-        return encode_value(v)
+        return encode_value(v, self.cbor.cbor2)
 
     def query(
         mut self,
@@ -267,6 +267,8 @@ def _check_plain_json(v: Value):
     elif not (
         kind == ValueKind.NULL or kind == ValueKind.BOOL
         or kind == ValueKind.INT or kind == ValueKind.FLOAT or kind == ValueKind.STRING
+        # Sized numbers widen to plain numbers, as plain cbor widens them.
+        or v.is_sized_int() or v.is_sized_float()
     ):
         fail_serialization(
             "a " + kind + " variable can't be sent over JSON without becoming a"

@@ -1,4 +1,5 @@
 from std.collections import List, Optional
+from memory import bitcast
 
 from .types import DateTime, Decimal, Duration, RecordId, Table, Uuid
 
@@ -25,6 +26,55 @@ struct ValueKind:
     comptime GEOMETRY = "geometry"
     comptime RANGE = "range"
     comptime FILE = "file"
+    # Sized numbers (SurrealDB 4.0). Only cbor.2 carries them; plain cbor
+    # and JSON widen them to int, float or (a u64 above Int.MAX) decimal.
+    comptime I8 = "i8"
+    comptime U8 = "u8"
+    comptime I16 = "i16"
+    comptime U16 = "u16"
+    comptime I32 = "i32"
+    comptime U32 = "u32"
+    comptime U64 = "u64"
+    comptime F16 = "f16"
+    comptime F32 = "f32"
+
+
+fn is_sized_int_kind(kind: String) -> Bool:
+    return (
+        kind == ValueKind.I8 or kind == ValueKind.U8 or kind == ValueKind.I16
+        or kind == ValueKind.U16 or kind == ValueKind.I32 or kind == ValueKind.U32
+        or kind == ValueKind.U64
+    )
+
+
+fn is_sized_float_kind(kind: String) -> Bool:
+    return kind == ValueKind.F16 or kind == ValueKind.F32
+
+
+fn _sized_int_range(kind: String) -> Tuple[Int, Int]:
+    if kind == ValueKind.I8:
+        return Tuple(-128, 127)
+    if kind == ValueKind.U8:
+        return Tuple(0, 255)
+    if kind == ValueKind.I16:
+        return Tuple(-32_768, 32_767)
+    if kind == ValueKind.U16:
+        return Tuple(0, 65_535)
+    if kind == ValueKind.I32:
+        return Tuple(-2_147_483_648, 2_147_483_647)
+    if kind == ValueKind.U32:
+        return Tuple(0, 4_294_967_295)
+    # U64 up to Int.MAX; Value.u64 takes the rest.
+    return Tuple(0, Int.MAX)
+
+
+fn fits_float_kind(kind: String, f: Float64) -> Bool:
+    """Whether `f` is exactly representable as an f16 or f32. NaN fits."""
+    if f != f:
+        return True
+    if kind == ValueKind.F16:
+        return Float64(f.cast[DType.float16]()) == f
+    return Float64(f.cast[DType.float32]()) == f
 
 
 struct RangeBound:
@@ -157,6 +207,44 @@ struct Value(Copyable, Movable, Sized, Stringable):
     fn float(f: Float64) -> Value:
         var v = Value()
         v.kind = ValueKind.FLOAT
+        v._float = f
+        return v^
+
+    @staticmethod
+    def sized_int(kind: String, n: Int) -> Value:
+        """A sized integer: `kind` is `ValueKind.I8`, `U8`, `I16`, `U16`,
+        `I32`, `U32` or `U64`. Raises when `n` is outside the kind's range.
+        For a u64 above Int.MAX use `Value.u64`."""
+        if not is_sized_int_kind(kind):
+            raise Error("'" + kind + "' is not a sized integer kind")
+        var bounds = _sized_int_range(kind)
+        if n < bounds[0] or n > bounds[1]:
+            raise Error("integer " + String(n) + " is outside the " + kind + " range")
+        var v = Value()
+        v.kind = kind
+        v._int = n
+        return v^
+
+    @staticmethod
+    fn u64(n: UInt64) -> Value:
+        """A u64, including values above Int.MAX."""
+        var v = Value()
+        v.kind = ValueKind.U64
+        # Kept as the same 64 bits; above Int.MAX that reads as negative.
+        v._int = Int(bitcast[DType.int64](n))
+        return v^
+
+    @staticmethod
+    def sized_float(kind: String, f: Float64) -> Value:
+        """A sized float: `kind` is `ValueKind.F16` or `F32`. Raises unless
+        the kind holds `f` exactly; round with `Float16(f)` or `Float32(f)`
+        first."""
+        if not is_sized_float_kind(kind):
+            raise Error("'" + kind + "' is not a sized float kind")
+        if not fits_float_kind(kind, f):
+            raise Error("float " + String(f) + " cannot be losslessly represented as " + kind)
+        var v = Value()
+        v.kind = kind
         v._float = f
         return v^
 
@@ -315,7 +403,18 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return self.kind == ValueKind.FLOAT
 
     fn is_number(self) -> Bool:
-        return self.is_int() or self.is_float() or self.kind == ValueKind.DECIMAL
+        return (
+            self.is_int() or self.is_float() or self.kind == ValueKind.DECIMAL
+            or self.is_sized_int() or self.is_sized_float()
+        )
+
+    fn is_sized_int(self) -> Bool:
+        """True for i8, u8, i16, u16, i32, u32 and u64."""
+        return is_sized_int_kind(self.kind)
+
+    fn is_sized_float(self) -> Bool:
+        """True for f16 and f32."""
+        return is_sized_float_kind(self.kind)
 
     fn is_string(self) -> Bool:
         return self.kind == ValueKind.STRING
@@ -340,13 +439,35 @@ struct Value(Copyable, Movable, Sized, Stringable):
         return self._bool
 
     def as_int(self) -> Int:
+        """The value of an int or a sized integer. Raises for a u64 above
+        Int.MAX; read that with `as_u64`."""
+        if self.is_sized_int():
+            if self._int < 0 and self.kind == ValueKind.U64:
+                raise Error("u64 " + String(self.as_u64()) + " does not fit in an Int; use as_u64()")
+            return self._int
         self._expect(ValueKind.INT)
         return self._int
 
+    def as_u64(self) -> UInt64:
+        """The value of a u64, or of any other integer that isn't negative."""
+        if self.kind == ValueKind.U64:
+            return bitcast[DType.uint64](Int64(self._int))
+        var n = self.as_int()
+        if n < 0:
+            raise Error("integer " + String(n) + " is negative, so not a u64")
+        return UInt64(n)
+
     def as_float(self) -> Float64:
-        """The value of a float, or of an int converted to a float."""
+        """The value of a float or sized float, or of an integer converted
+        to a float."""
         if self.kind == ValueKind.INT:
             return Float64(self._int)
+        if self.kind == ValueKind.U64:
+            return Float64(self.as_u64())
+        if self.is_sized_int():
+            return Float64(self._int)
+        if self.is_sized_float():
+            return self._float
         self._expect(ValueKind.FLOAT)
         return self._float
 
@@ -519,7 +640,7 @@ struct Value(Copyable, Movable, Sized, Stringable):
             return True
         if self.kind == ValueKind.BOOL:
             return self._bool == other._bool
-        if self.kind == ValueKind.FLOAT:
+        if self.kind == ValueKind.FLOAT or self.is_sized_float():
             return self._float == other._float
         if self.kind == ValueKind.BYTES:
             if len(self._bytes) != len(other._bytes):
@@ -587,6 +708,17 @@ struct Value(Copyable, Movable, Sized, Stringable):
             out += String(self._int)
         elif self.kind == ValueKind.FLOAT:
             out += _format_float(self._float)
+        elif self.kind == ValueKind.U64:
+            out += String(bitcast[DType.uint64](Int64(self._int))) + "u64"
+        elif self.is_sized_int():
+            out += String(self._int) + self.kind
+        elif self.is_sized_float():
+            var f = self._float
+            if f != f or f == Float64.MAX * 2 or f == -Float64.MAX * 2:
+                # As the server writes them: there's no suffixed literal.
+                out += "<" + self.kind + ">" + _format_float(f)
+            else:
+                out += _format_coord(f) + self.kind
         elif self.kind == ValueKind.DECIMAL:
             out += self._str + "dec"
         elif self.kind == ValueKind.STRING:

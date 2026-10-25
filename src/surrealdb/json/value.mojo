@@ -269,7 +269,11 @@ def _write(v: Value, mut out: String):
         out += "true" if v.as_bool() else "false"
     elif kind == ValueKind.INT:
         out += String(v.as_int())
-    elif kind == ValueKind.FLOAT:
+    elif kind == ValueKind.U64:
+        out += String(v.as_u64())
+    elif v.is_sized_int():
+        out += String(v.as_int())
+    elif kind == ValueKind.FLOAT or v.is_sized_float():
         var f = v.as_float()
         if f != f or f == Float64.MAX * 2 or f == -Float64.MAX * 2:
             raise Error("JSON cannot represent " + v.to_string())
