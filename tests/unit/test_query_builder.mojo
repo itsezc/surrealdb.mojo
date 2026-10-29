@@ -116,7 +116,8 @@ def test_legacy_query_builder():
 
 
 def test_targets_are_escaped():
-    assert_equal(SelectBuilder("person:42").build(), "SELECT * FROM person:42;")
+    # A string target is one table name, colon and all.
+    assert_equal(SelectBuilder("person:42").build(), "SELECT * FROM `person:42`;")
     assert_equal(SelectBuilder("my-table").build(), "SELECT * FROM `my-table`;")
     assert_equal(
         SelectBuilder("person; DELETE person").build(),
@@ -124,7 +125,7 @@ def test_targets_are_escaped():
     )
     assert_equal(
         DeleteBuilder("person:x; DELETE person").build(),
-        "DELETE person:`x; DELETE person`;",
+        "DELETE `person:x; DELETE person`;",
     )
     assert_equal(
         InsertBuilder("t`; DELETE t; --").values("[]").build(),
