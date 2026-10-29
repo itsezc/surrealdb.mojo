@@ -12,7 +12,7 @@ from surrealdb.query_builder import (
     render_target,
 )
 from surrealdb.client.core import AsyncSurrealClient, AsyncTransactionHandle
-from surrealdb.value import Value, ValueKind
+from surrealdb.value import RecordId, Value, ValueKind
 
 
 def test_select_builder_basic():
@@ -59,7 +59,7 @@ def test_select_builder_chained():
 
 def test_create_builder_content():
     var sql = CreateBuilder("person:alice").content('{"name": "Alice"}').build()
-    assert_equal(sql, "CREATE person:alice CONTENT { name: 'Alice' };")
+    assert_equal(sql, "CREATE `person:alice` CONTENT { name: 'Alice' };")
 
 
 def test_create_builder_set():
@@ -69,27 +69,27 @@ def test_create_builder_set():
 
 def test_update_builder_content():
     var sql = UpdateBuilder("person:alice").content('{"name": "Bob"}').build()
-    assert_equal(sql, "UPDATE person:alice CONTENT { name: 'Bob' };")
+    assert_equal(sql, "UPDATE `person:alice` CONTENT { name: 'Bob' };")
 
 
 def test_update_builder_merge():
     var sql = UpdateBuilder("person:alice").merge('{"age": 30}').build()
-    assert_equal(sql, "UPDATE person:alice MERGE { age: 30 };")
+    assert_equal(sql, "UPDATE `person:alice` MERGE { age: 30 };")
 
 
 def test_update_builder_patch():
     var sql = UpdateBuilder("person:alice").patch("[{}]").build()
-    assert_equal(sql, "UPDATE person:alice PATCH [{}];")
+    assert_equal(sql, "UPDATE `person:alice` PATCH [{}];")
 
 
 def test_upsert_builder():
     var sql = UpsertBuilder("person:alice").content('{"name": "Alice"}').build()
-    assert_equal(sql, "UPSERT person:alice CONTENT { name: 'Alice' };")
+    assert_equal(sql, "UPSERT `person:alice` CONTENT { name: 'Alice' };")
 
 
 def test_delete_builder_basic():
     var sql = DeleteBuilder("person:alice").build()
-    assert_equal(sql, "DELETE person:alice;")
+    assert_equal(sql, "DELETE `person:alice`;")
 
 
 def test_delete_builder_where():
@@ -146,56 +146,40 @@ def test_update_where_follows_data_clause():
 
 
 def test_parse_target():
+    # A plain string is ALWAYS a table name. It is never parsed as a record id
+    # and never refused for containing a colon: a table can be named that way.
     assert_equal(parse_target("person").kind, ValueKind.TABLE)
-    var rid = parse_target("person:tobie")
-    assert_equal(rid.record_table(), "person")
-    assert_equal(rid.record_key().as_string(), "tobie")
-    assert_equal(parse_target("person:-7").record_key().as_int(), -7)
-    assert_equal(parse_target("person:`a:b`").record_key().as_string(), "a:b")
-    assert_equal(parse_target("person:⟨a b⟩").record_key().as_string(), "a b")
-    # The whole signed 64-bit range is numeric; beyond it is a string key.
-    assert_equal(parse_target("person:1000000000000000000").record_key().as_int(), 1000000000000000000)
-    assert_equal(parse_target("person:9223372036854775807").record_key().as_int(), Int.MAX)
-    assert_equal(parse_target("person:-9223372036854775808").record_key().as_int(), Int.MIN)
-    assert_equal(parse_target("person:9223372036854775808").record_key().as_string(), "9223372036854775808")
-    assert_equal(parse_target("person:-9223372036854775809").record_key().as_string(), "-9223372036854775809")
-    # Escapes inside backticks are decoded, not kept.
-    assert_equal(parse_target("person:`a\\`b`").record_key().as_string(), "a`b")
-    assert_equal(parse_target("person:`a\\\\b`").record_key().as_string(), "a\\b")
-    assert_equal(render_target(parse_target("person:`a\\`b`")), "person:`a\\`b`")
-    # Identifiers starting with a digit are quoted.
+    assert_equal(parse_target("person").as_table().name, "person")
+    for text in [
+        "person:tobie",
+        "person:1",
+        "person:-7",
+        "person:a:b",
+        "person:`a:b`",
+        "person:⟨a b⟩",
+        "person:u'550e8400-e29b-41d4-a716-446655440000'",
+        "temperature:ulid()",
+        "weather:['London', '2025-02-14']",
+        "person:1..5",
+        "`my-table`:alice",
+        "`a:b`",
+        "person:",
+    ]:
+        var target = parse_target(text)
+        assert_equal(target.kind, ValueKind.TABLE)
+        assert_equal(target.as_table().name, text)
+    # Such a name is escaped, so it renders as one table and cannot inject.
+    assert_equal(render_target(parse_target("person:1")), "`person:1`")
+    assert_equal(render_target(parse_target("person:tobie")), "`person:tobie`")
+    assert_equal(
+        render_target(parse_target("x:y; REMOVE TABLE x; --")), "`x:y; REMOVE TABLE x; --`"
+    )
+    # A record is given as a typed value, with any kind of key.
+    var rid = Value.record_id("person", Value.integer(1))
+    assert_equal(render_target(rid), "person:1")
+    assert_equal(render_target(Value(RecordId("person", "tobie"))), "person:tobie")
     assert_equal(render_target(Value.table("10_product")), "`10_product`")
-    # So are reserved words.
     assert_equal(render_target(Value.table("select")), "`select`")
-    assert_equal(render_target(parse_target("Value:1")), "`Value`:1")
-    # A quoted table is unwrapped too.
-    var quoted = parse_target("`my-table`:alice")
-    assert_equal(quoted.record_table(), "my-table")
-    assert_equal(render_target(quoted), "`my-table`:alice")
-    assert_equal(parse_target("`a:b`").kind, ValueKind.TABLE)
-    assert_equal(render_target(parse_target("`a:b`")), "`a:b`")
-    # A UUID literal key stays a UUID.
-    var uid = parse_target("person:u'550e8400-e29b-41d4-a716-446655440000'")
-    assert_equal(uid.record_key().kind, ValueKind.UUID)
-    assert_equal(render_target(uid), "person:u'550e8400-e29b-41d4-a716-446655440000'")
-    assert_equal(parse_target('person:u"550e8400-e29b-41d4-a716-446655440000"').record_key().kind, ValueKind.UUID)
-    with assert_raises(contains="UUID"):
-        _ = parse_target("person:u'not-a-uuid'")
-    # Generated keys are refused rather than read as the literal key.
-    for gen in ["ulid()", "uuid()", "rand()"]:
-        with assert_raises(contains="generated"):
-            _ = parse_target("temperature:" + gen)
-    # Like the server, an underscore makes a key a string, not a number.
-    assert_equal(parse_target("person:1_000").record_key().as_string(), "1_000")
-    # Structured keys can't be given as text.
-    with assert_raises(contains="RecordId"):
-        _ = parse_target("weather:['London', '2025-02-14']")
-    with assert_raises(contains="RecordId"):
-        _ = parse_target("weather:{ city: 'London' }")
-    with assert_raises(contains="unterminated"):
-        _ = parse_target("`my-table:alice")
-    with assert_raises():
-        _ = parse_target("person:")
     with assert_raises():
         _ = parse_target("")
 

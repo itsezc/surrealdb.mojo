@@ -349,11 +349,19 @@ Convenience methods that wrap common statements:
 
 ```mojo
 client.create("person", '{ "name": "Chiru", "age": 30 }')
-client.select("person:chiru")
-client.update("person:chiru", '{ "age": 31 }')
-client.delete("person:chiru")
+client.select(RecordId("person", "chiru"))
+client.select("person")
+client.delete(RecordId("person", "chiru"))
 client.insert("person", '[{ "name": "Alice" }, { "name": "Bob" }]')
 ```
+
+A plain string target is always a table name. It is never parsed as a record
+id, even if it contains a colon, because a table can legitimately be named
+`person:chiru`: `client.select("person:chiru")` selects from that table, not
+from the record `chiru` in `person`. To target a record, pass a `RecordId`
+(or `Value.record_id(table, key)` for an int, UUID or other key). There is no
+`StringRecordId` equivalent that hands a record-id string to the server to
+parse.
 
 ## Query builders
 

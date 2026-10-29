@@ -431,20 +431,26 @@ def _check_crud(mut client: AsyncSurrealClient, table: String):
     _ = client.upsert(RecordId(table, "u"), Value.object()).take(0)
     assert_true(len(client.select(Table(table)).take(0)) == 4)
 
-    # Text targets and JSON data, as before; "t:1" is an int key.
-    _ = client.update(table + ":1", '{"n": 1}').take(0)
-    assert_true(client.select(table + ":1").take(0)[0]["n"].as_int() == 1)
-    _ = client.delete(table + ":1").take(0)
+    # Text targets and JSON data. A plain string is a table name, so a record
+    # is given as a typed target; `table + ":1"` would be a table of that name.
+    var one = Value.record_id(table, Value.integer(1))
+    var n_one = Value.object()
+    n_one.put("n", 1)
+    _ = client.update(one, n_one).take(0)
+    assert_true(client.select(one).take(0)[0]["n"].as_int() == 1)
+    _ = client.delete(one).take(0)
     assert_true(len(client.select(Table(table)).take(0)) == 3)
 
-    # Injection through the target: the whole key is one escaped key.
-    var evil_key = table + ":x; REMOVE TABLE " + table + "; --"
-    var evil = client.create(evil_key, '{"v": 1}').take(0)
-    assert_true(evil[0]["id"].record_key().as_string() == "x; REMOVE TABLE " + table + "; --")
+    # A colon in a text target is part of the table name: not parsed as a key,
+    # and escaped, so it cannot inject.
+    var evil_name = table + ":x; REMOVE TABLE " + table + "; --"
+    var evil = client.create(evil_name, '{"v": 1}').take(0)
+    assert_true(evil[0]["id"].record_table() == evil_name)
     # Injection through the data: stored verbatim, not run.
-    var data = String('{"v": "\'}; REMOVE TABLE ') + table + String('; --"}')
-    _ = client.create(table + ":quoted", data).take(0)
-    var quoted = client.select(table + ":quoted").take(0)[0]
+    var data = Value.object()
+    data.put("v", String("'}; REMOVE TABLE ") + table + String("; --"))
+    _ = client.create(RecordId(table, "quoted"), data).take(0)
+    var quoted = client.select(RecordId(table, "quoted")).take(0)[0]
     assert_true(quoted["v"].as_string() == "'}; REMOVE TABLE " + table + "; --")
     # Data that is not JSON is refused before anything is sent.
     var refused = False
@@ -454,7 +460,7 @@ def _check_crud(mut client: AsyncSurrealClient, table: String):
         refused = True
     assert_true(refused)
     # The table survived.
-    assert_true(len(client.select(Table(table)).take(0)) == 5)
+    assert_true(len(client.select(Table(table)).take(0)) == 4)
 
 
 def test_ws_crud_is_escaped_and_bound():
