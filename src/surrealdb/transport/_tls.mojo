@@ -112,7 +112,18 @@ def tls_write_all(ssl: Int, data: Span[UInt8]):
             total += Int(sent)
 
 
-def tls_read_some(ssl: Int, mut buf: List[UInt8], max_bytes: Int) -> Int:
+fn tls_pending(ssl: Int) -> Int:
+    """Decrypted bytes OpenSSL holds that a socket poll can't see."""
+    @parameter
+    if https_built():
+        return Int(external_call["SSL_pending", Int32](ssl))
+    return 0
+
+
+def tls_read_some(ssl: Int, mut buf: List[UInt8], max_bytes: Int, timeout_ok: Bool = False) -> Int:
+    """Returns 0 on EOF. With `timeout_ok`, a read that hit the socket's
+    receive timeout before a whole TLS record arrived returns -1; OpenSSL
+    keeps the partial record for the next call."""
     @parameter
     if not https_built():
         fail_connection("https not built")
@@ -128,6 +139,8 @@ def tls_read_some(ssl: Int, mut buf: List[UInt8], max_bytes: Int) -> Int:
         )
         if got < 0:
             var err = external_call["SSL_get_error", Int32](ssl, got)
+            if err == 2 and timeout_ok:  # SSL_ERROR_WANT_READ
+                return -1
             # ZERO_RETURN and SYSCALL on a closed peer are clean EOFs.
             if err == 6 or err == 5:
                 return 0

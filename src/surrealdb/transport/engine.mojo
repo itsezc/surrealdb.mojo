@@ -2,7 +2,8 @@ from std.collections import List, Optional
 
 from .engine_trait import EngineCapabilities
 from .http import HttpTransport
-from .websocket import LiveNotificationRaw, WebSocketTransport
+from ..live.query import LiveNotification
+from .websocket import WebSocketTransport
 
 
 struct EngineType:
@@ -45,6 +46,30 @@ struct ActiveEngine(Copyable, Movable):
             raise Error("ActiveEngine: websocket transport not initialized")
         return self.websocket.value().round_trip(payload)
 
+    def wire_format(mut self) -> String:
+        """The format the server agreed to: "cbor.2", "cbor" or "json".
+        Opens the connection, or asks the server, the first time."""
+        if self.kind == EngineType.HTTP:
+            if not self.http:
+                raise Error("ActiveEngine: http transport not initialized")
+            return self.http.value().wire_format()
+        if not self.websocket:
+            raise Error("ActiveEngine: websocket transport not initialized")
+        return self.websocket.value().wire_format()
+
+    def set_http_state(
+        mut self,
+        auth_header: Optional[String],
+        namespace: Optional[String],
+        database: Optional[String],
+    ):
+        """HTTP is stateless, so the client's auth, namespace and database go
+        on every request as headers. No-op for other engines."""
+        if self.kind == EngineType.HTTP and self.http:
+            self.http.value().auth_header = auth_header
+            self.http.value().namespace = namespace
+            self.http.value().database = database
+
     def close(mut self):
         if self.kind == EngineType.WEBSOCKET and self.websocket:
             self.websocket.value().close()
@@ -59,12 +84,16 @@ struct ActiveEngine(Copyable, Movable):
             return EngineCapabilities.http()
         return EngineCapabilities.websocket()
 
-    def pop_any_notification(mut self) -> Optional[LiveNotificationRaw]:
+    def next_notification(
+        mut self,
+        timeout_ms: Int,
+        query_id: Optional[String] = None,
+    ) -> Optional[LiveNotification]:
         if self.kind != EngineType.WEBSOCKET or not self.websocket:
             return None
-        return self.websocket.value().pop_any_notification()
+        return self.websocket.value().next_notification(timeout_ms, query_id)
 
-    def pop_notification(mut self, query_id: String) -> Optional[LiveNotificationRaw]:
+    def take_notifications(mut self) -> List[LiveNotification]:
         if self.kind != EngineType.WEBSOCKET or not self.websocket:
-            return None
-        return self.websocket.value().pop_notification(query_id)
+            return List[LiveNotification]()
+        return self.websocket.value().take_notifications()

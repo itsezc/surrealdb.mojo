@@ -158,6 +158,28 @@ fn _set_timeout(fd: Int32, optname: Int32, seconds: Int):
     )
 
 
+fn tcp_set_recv_timeout_ms(fd: Int32, ms: Int):
+    """How long a blocking read on `fd` may wait, in milliseconds."""
+    var sol_socket = _SOL_SOCKET_LINUX
+    var rcv = _SO_RCVTIMEO_LINUX
+    @parameter
+    if CompilationTarget.is_macos():
+        sol_socket = _SOL_SOCKET_MACOS
+        rcv = _SO_RCVTIMEO_MACOS
+    # struct timeval: 8-byte seconds, then microseconds (which fit the low
+    # 4 bytes on both Linux and macOS).
+    var tv = List[UInt8](length=16, fill=0)
+    var secs = ms // 1000
+    var usecs = (ms % 1000) * 1000
+    for i in range(8):
+        tv[i] = UInt8((secs >> (8 * i)) & 0xFF)
+    for i in range(4):
+        tv[8 + i] = UInt8((usecs >> (8 * i)) & 0xFF)
+    _ = external_call["setsockopt", Int32](
+        fd, sol_socket, rcv, tv.unsafe_ptr(), Int32(16)
+    )
+
+
 def tcp_connect_fd(host: String, port: UInt16, timeout_seconds: Int = 30) -> Int32:
     """Connect to host:port and return the raw fd. Caller owns it."""
     var fd = external_call["socket", Int32](_AF_INET, _SOCK_STREAM, Int32(0))
@@ -218,6 +240,23 @@ def tcp_read_some(fd: Int32, mut buf: List[UInt8], max_bytes: Int) -> Int:
     for i in range(n):
         buf.append(tmp[i])
     return n
+
+
+def tcp_wait_readable(fd: Int32, timeout_ms: Int) -> Bool:
+    """Waits up to `timeout_ms` (forever if negative) for `fd` to become
+    readable. False on timeout."""
+    # struct pollfd { int fd; short events; short revents; }
+    var pfd = List[Int32](length=2, fill=0)
+    pfd[0] = fd
+    pfd[1] = Int32(1)  # events = POLLIN, revents = 0 (little-endian)
+    # nfds_t is unsigned int on macOS and unsigned long on Linux; a 64-bit
+    # argument is read correctly by both.
+    var rc = external_call["poll", Int32](
+        pfd.unsafe_ptr(), Int64(1), Int32(timeout_ms)
+    )
+    if rc < 0:
+        fail_connection("poll failed")
+    return rc > 0
 
 
 fn tcp_close(fd: Int32):

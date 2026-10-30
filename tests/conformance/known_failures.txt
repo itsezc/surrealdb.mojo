@@ -1,0 +1,35 @@
+# Vectors from surrealdb-protocol that the SDK's plain cbor decoder doesn't
+# pass yet, one name per line. tests/conformance/test_vectors.mojo lets these
+# fail, and fails the run when one starts passing so this list stays exact.
+# None is about cbor.2; every cbor2.yaml vector passes.
+array-indefinite-length
+decimal-trailing-zeros-normalised
+duration-u64-seconds
+geometry-polygon-unclosed-ring
+object-indefinite-length
+record-id-string-form-array-key
+record-id-string-form-backtick-table
+record-id-string-form-escaped-table
+record-id-string-form-escapes
+record-id-string-form-int-key
+record-id-string-form-object-key
+record-id-string-form-uuid-key
+reject-datetime-after-chrono-max
+reject-datetime-before-chrono-min
+reject-datetime-negative-nanoseconds
+reject-datetime-one-element
+reject-decimal-beyond-96-bits
+reject-decimal-mantissa-beyond-96-bits
+reject-decimal-not-a-number
+reject-decimal-scale-beyond-28
+reject-decimal-surrounding-whitespace
+reject-decimal-trailing-whitespace
+reject-duration-negative-nanoseconds
+reject-duration-negative-seconds
+reject-polygon-empty
+reject-record-id-bool-key
+reject-record-id-decimal-key
+reject-record-id-float-key
+reject-record-id-range-bool-bound
+reject-record-id-string-form-surrogate-escape
+reject-record-id-string-form-unknown-escape

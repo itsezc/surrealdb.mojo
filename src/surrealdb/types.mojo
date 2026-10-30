@@ -1,5 +1,8 @@
 from std.collections import Dict, List, Optional
 
+from .errors import fail_decode, fail_query, fail_rpc
+from .value.value import Value
+
 
 struct RpcFormat:
     comptime CBOR = "cbor"
@@ -101,10 +104,16 @@ struct RpcErrorObject(Copyable, Movable):
 
 
 struct RpcResponse(Copyable, Movable):
+    """One RPC reply. `value()` is the decoded result; `result` is the same
+    result rendered as SurrealQL text, and `result_raw` its wire bytes."""
+
     var id: Optional[String]
     var result_raw: List[UInt8]
     var result: Optional[String]
     var error: Optional[RpcErrorObject]
+    var result_value: Value
+    # Set when the result bytes could not be decoded; value() raises it.
+    var decode_error: Optional[String]
 
     def __init__(
         out self,
@@ -120,6 +129,8 @@ struct RpcResponse(Copyable, Movable):
             self.result_raw = List[UInt8]()
         self.result = result
         self.error = error
+        self.result_value = Value.none()
+        self.decode_error = None
 
     def is_error(self) -> Bool:
         return Bool(self.error)
@@ -137,6 +148,36 @@ struct RpcResponse(Copyable, Movable):
 
     def result_text(self) -> Optional[String]:
         return self.result
+
+    def value(self) -> Value:
+        """The decoded result. Raises if the server returned an error or the
+        result could not be decoded."""
+        if self.error:
+            var err = self.error.value().copy()
+            fail_rpc(err.message + " (code " + String(err.code) + ")")
+        if self.decode_error:
+            fail_decode(self.decode_error.value())
+        return self.result_value.copy()
+
+    def take(self, index: Int) -> Value:
+        """The result of statement `index` of a `query` reply. Raises if
+        that statement failed."""
+        var results = self.value()
+        if not results.is_array():
+            fail_decode("expected an array of statement results, got " + results.kind)
+        if index < 0 or index >= len(results):
+            fail_query(
+                "no statement " + String(index) + "; the query returned "
+                + String(len(results)) + " results"
+            )
+        var stmt = results[index]
+        var status = stmt.get("status")
+        if status and status.value().is_string() and status.value().as_string() != "OK":
+            var message = stmt["result"]
+            if message.is_string():
+                fail_query(message.as_string())
+            fail_query(message.to_string())
+        return stmt["result"]
 
     def error_message(self) -> Optional[String]:
         if self.error:

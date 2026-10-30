@@ -1,27 +1,39 @@
 # WebSocket transport. Scope:
 #  - HTTP/1.1 upgrade handshake (ws:// and wss://).
 #  - FIN binary frames; control frames close/ping/pong.
-#  - round_trip() correlates response by envelope `id`; frames with
-#    `id: null` are queued as live notifications.
+#  - round_trip() correlates response by envelope `id`; live query
+#    notifications (messages without an `id` whose `result` is a
+#    notification object) are queued, and next_notification() waits on the
+#    socket for more. There are no threads: notifications are read
+#    whenever the caller sends a request or asks for one.
 # wss:// requires the same `-D HTTPS=1` build flag as the HTTPS transport.
 
 from std.collections import List, Optional
+from std.time import perf_counter_ns
 
 from ..errors import fail_connection, fail_unsupported_feature
 from ..cbor.codec import CborCodec
+from ..cbor.value_codec import decode_value
+from ..json.value import decode_json_value
+from ..live.query import LiveNotification
+from ..value.value import Value
 from ._socket import (
     tcp_close,
     tcp_connect_fd,
     tcp_read_some,
+    tcp_set_recv_timeout_ms,
+    tcp_wait_readable,
     tcp_write_all,
 )
 from ._tls import (
     https_built,
     tls_close_session,
     tls_open_session,
+    tls_pending,
     tls_read_some,
     tls_write_all,
 )
+from ._crypto import base64_encode
 from ._ws_frame import (
     OPCODE_BINARY,
     OPCODE_CLOSE,
@@ -29,20 +41,14 @@ from ._ws_frame import (
     OPCODE_PONG,
     OPCODE_TEXT,
     build_client_frame,
+    check_handshake_response,
     try_parse_frame,
 )
+from .._random import random_bytes
 from .engine_trait import EngineCapabilities
 
-
-struct LiveNotificationRaw(Copyable, Movable):
-    var query_id: String
-    var action: String
-    var record_raw: List[UInt8]
-
-    def __init__(out self, query_id: String, action: String, var record_raw: List[UInt8]):
-        self.query_id = query_id
-        self.action = action
-        self.record_raw = record_raw^
+# How long a blocking socket read waits before the connection is given up.
+comptime _RECV_TIMEOUT_MS = 30_000
 
 
 struct WebSocketTransport(Copyable, Movable):
@@ -52,6 +58,9 @@ struct WebSocketTransport(Copyable, Movable):
 
     var endpoint: String
     var format: String
+    # The subprotocol the server chose: "cbor.2", "cbor" or "json". Empty
+    # until the handshake.
+    var protocol: String
     var fd: Int32
     # Both 0 unless wss:// is in use, in which case I/O routes through
     # SSL_write / SSL_read.
@@ -59,7 +68,11 @@ struct WebSocketTransport(Copyable, Movable):
     var tls_ctx: Int
     var tls_insecure: Bool
     var connected: Bool
-    var pending_notifications: List[LiveNotificationRaw]
+    # Set once the connection has been open. A transport is never reopened:
+    # a new socket would have none of the session's namespace, database or
+    # authentication, so the client must connect() again instead.
+    var opened: Bool
+    var pending_notifications: List[LiveNotification]
     var receive_buffer: List[UInt8]
 
     def __init__(
@@ -70,12 +83,14 @@ struct WebSocketTransport(Copyable, Movable):
     ):
         self.endpoint = endpoint
         self.format = format
+        self.protocol = String("")
         self.fd = Int32(-1)
         self.tls_ssl = 0
         self.tls_ctx = 0
         self.tls_insecure = tls_insecure
         self.connected = False
-        self.pending_notifications = List[LiveNotificationRaw]()
+        self.opened = False
+        self.pending_notifications = List[LiveNotification]()
         self.receive_buffer = List[UInt8]()
 
     # ----- engine API ----------------------------------------------------
@@ -137,63 +152,62 @@ struct WebSocketTransport(Copyable, Movable):
                 fail_connection("invalid ws port")
             port = UInt16(p)
 
-        self.fd = tcp_connect_fd(host, port, timeout_seconds=30)
-        if is_tls:
-            @parameter
-            if https_built():
-                var pair = tls_open_session(host, self.fd, self.tls_insecure)
-                self.tls_ctx = pair[0]
-                self.tls_ssl = pair[1]
-        self._handshake(host, port, path)
+        self.fd = tcp_connect_fd(host, port, timeout_seconds=_RECV_TIMEOUT_MS // 1000)
+        try:
+            if is_tls:
+                @parameter
+                if https_built():
+                    var pair = tls_open_session(host, self.fd, self.tls_insecure)
+                    self.tls_ctx = pair[0]
+                    self.tls_ssl = pair[1]
+            self._handshake(host, port, path)
+        except e:
+            # Don't leak the socket (or TLS session) when a retry follows.
+            self._drop_connection()
+            raise e^
         self.connected = True
+        self.opened = True
+
+    def wire_format(mut self) -> String:
+        """Opens the connection if needed and returns the subprotocol the
+        server chose: "cbor.2", "cbor" or "json"."""
+        self._open()
+        return self.protocol
+
+    def _open(mut self):
+        if not self.connected:
+            if self.opened:
+                fail_connection("websocket connection is closed; connect the client again")
+            self.connect()
 
     def round_trip(mut self, payload: List[UInt8]) -> List[UInt8]:
-        if not self.connected:
-            self.connect()
+        self._open()
 
         var request_id = self._peek_request_id(payload)
 
-        var frame = build_client_frame(OPCODE_BINARY, payload)
+        var frame = build_client_frame(OPCODE_BINARY, payload, self._next_mask())
         self._raw_write(Span(frame))
 
         while True:
             var got = self._recv_frame()
-            var opcode = got[0]
             var body = got[1].copy()
-
-            if opcode == OPCODE_PING:
-                var pong = build_client_frame(OPCODE_PONG, body.copy())
-                self._raw_write(Span(pong))
+            if not self._is_data(got[0], body):
                 continue
-
-            if opcode == OPCODE_PONG:
-                continue
-
-            if opcode == OPCODE_CLOSE:
-                self.connected = False
-                if self.tls_ssl != 0:
-                    tls_close_session(self.tls_ssl, self.tls_ctx)
-                    self.tls_ssl = 0
-                    self.tls_ctx = 0
-                tcp_close(self.fd)
-                self.fd = Int32(-1)
-                fail_connection("websocket peer sent close frame")
-
-            if opcode == OPCODE_BINARY or opcode == OPCODE_TEXT:
-                var body_id = self._envelope_id(body)
-                if body_id and body_id.value() == request_id:
-                    return body^
-                if self._is_notification(body):
-                    self._queue_notification(body^)
-                    continue
-                # Unmatched non-notification: return it rather than block
-                # waiting for an id that may never come.
+            var body_id = self._envelope_id(body)
+            if body_id and body_id.value() == request_id:
                 return body^
+            if not body_id and self._queue_if_notification(body):
+                continue
+            # Only one request is in flight, so anything else answers it
+            # (an error without an id, when the server could not read the
+            # request's id) rather than blocking for an id that may never
+            # come.
+            return body^
 
     def close(mut self):
         if self.fd >= 0:
             try:
-                var close_frame = build_client_frame(OPCODE_CLOSE, List[UInt8]())
+                var close_frame = build_client_frame(OPCODE_CLOSE, List[UInt8](), self._next_mask())
                 self._raw_write(Span(close_frame))
             except:
                 pass
@@ -213,29 +227,96 @@ struct WebSocketTransport(Copyable, Movable):
 
     # ----- live notifications -------------------------------------------
 
-    def pop_notification(mut self, query_id: String) -> Optional[LiveNotificationRaw]:
+    def next_notification(
+        mut self,
+        timeout_ms: Int = -1,
+        query_id: Optional[String] = None,
+    ) -> Optional[LiveNotification]:
+        """The oldest queued notification (for `query_id`, if given),
+        reading from the socket for up to `timeout_ms` milliseconds if none
+        is queued yet. A negative timeout waits indefinitely; 0 only takes
+        what has already arrived. None on timeout."""
+        var found = self._pop_notification(query_id)
+        if found or not self.connected:
+            return found^
+        var deadline = perf_counter_ns() + UInt(max(timeout_ms, 0)) * 1_000_000
+        # Past the deadline the socket is read once more without waiting,
+        # and after that only to finish a frame that is already partly
+        # read: another live query's steady traffic would otherwise keep
+        # the socket readable and this loop running.
+        var last_read = False
+        var finished_after_deadline = False
+        while True:
+            # Frames already buffered first; they may hold several messages.
+            var frame = self._take_buffered_frame()
+            if frame:
+                if last_read:
+                    finished_after_deadline = True
+                var body = frame.value()[1].copy()
+                if self._is_data(frame.value()[0], body):
+                    # No request is in flight, so any data frame that isn't
+                    # a notification is stray and dropped.
+                    if self._queue_if_notification(body):
+                        found = self._pop_notification(query_id)
+                        if found:
+                            return found^
+                continue
+            var wait_ms = -1
+            if timeout_ms >= 0:
+                var now = perf_counter_ns()
+                if now >= deadline:
+                    if last_read and (finished_after_deadline or len(self.receive_buffer) == 0):
+                        return None
+                    last_read = True
+                    wait_ms = 0
+                else:
+                    # Round up, so a wait never ends before the deadline.
+                    wait_ms = Int((deadline - now + 999_999) // 1_000_000)
+            if not self._wait_readable(wait_ms):
+                return None
+            var read_ms = -1
+            if timeout_ms >= 0:
+                # The poll may have used most of the time left; a wss read
+                # gets only what remains.
+                var now = perf_counter_ns()
+                read_ms = 1 if now >= deadline else Int((deadline - now + 999_999) // 1_000_000)
+            self._read_more(read_ms)
+
+    def take_notifications(mut self) -> List[LiveNotification]:
+        """Every notification that has arrived, after one read of the
+        socket within next_notification(0)'s bounds; a stream that keeps
+        arriving is left for the next call."""
+        if self.connected:
+            # No notification has an empty query id, so this reads and
+            # queues without returning one.
+            _ = self.next_notification(0, Optional(String("")))
+        var out = self.pending_notifications^
+        self.pending_notifications = List[LiveNotification]()
+        return out^
+
+    def _pop_notification(mut self, query_id: Optional[String]) -> Optional[LiveNotification]:
         for i in range(len(self.pending_notifications)):
-            if self.pending_notifications[i].query_id == query_id:
-                var notif = self.pending_notifications[i].copy()
-                var remaining = List[LiveNotificationRaw]()
-                for j in range(len(self.pending_notifications)):
-                    if j != i:
-                        remaining.append(self.pending_notifications[j].copy())
-                self.pending_notifications = remaining^
-                return Optional(notif^)
+            if not query_id or self.pending_notifications[i].query_id == query_id.value():
+                return Optional(self.pending_notifications.pop(i))
         return None
 
-    def pop_any_notification(mut self) -> Optional[LiveNotificationRaw]:
-        if len(self.pending_notifications) == 0:
-            return None
-        var notif = self.pending_notifications[0].copy()
-        var remaining = List[LiveNotificationRaw]()
-        for i in range(1, len(self.pending_notifications)):
-            remaining.append(self.pending_notifications[i].copy())
-        self.pending_notifications = remaining^
-        return Optional(notif^)
-
     # ----- internals -----------------------------------------------------
+
+    def _next_mask(mut self) -> List[UInt8]:
+        # Straight from the OS for every frame: a pool kept on the struct
+        # would be duplicated by copies of the transport, which share the
+        # socket, and so reuse masks.
+        return random_bytes(4)
+
+    def _drop_connection(mut self):
+        self.connected = False
+        if self.tls_ssl != 0:
+            tls_close_session(self.tls_ssl, self.tls_ctx)
+            self.tls_ssl = 0
+            self.tls_ctx = 0
+        tcp_close(self.fd)
+        self.fd = Int32(-1)
+        self.receive_buffer = List[UInt8]()
 
     def _raw_write(mut self, data: Span[UInt8]):
         @parameter
@@ -253,16 +334,19 @@ struct WebSocketTransport(Copyable, Movable):
         return tcp_read_some(self.fd, buf, max_bytes)
 
     def _handshake(mut self, host: String, port: UInt16, path: String):
+        # A fresh random key per connection, checked against the server's
+        # Sec-WebSocket-Accept below (RFC 6455 section 4.1).
+        var key = base64_encode(Span(random_bytes(16)))
+        # cbor.2 first: a 4.0 server picks it, and older ones fall back to
+        # plain cbor.
+        var protocol = String("json") if self.format == "json" else String("cbor.2, cbor")
         var req = String("GET ") + path + " HTTP/1.1\r\n"
         req += "Host: " + host + ":" + String(port) + "\r\n"
         req += "Upgrade: websocket\r\n"
         req += "Connection: Upgrade\r\n"
         req += "Sec-WebSocket-Version: 13\r\n"
-        req += "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-        if self.format == "json":
-            req += "Sec-WebSocket-Protocol: json\r\n"
-        else:
-            req += "Sec-WebSocket-Protocol: cbor\r\n"
+        req += "Sec-WebSocket-Key: " + key + "\r\n"
+        req += "Sec-WebSocket-Protocol: " + protocol + "\r\n"
         req += "\r\n"
         self._raw_write(Span(req.as_bytes()))
 
@@ -284,46 +368,84 @@ struct WebSocketTransport(Copyable, Movable):
                     header_end = i + 4
                     break
 
-        var status_eol = -1
-        for i in range(header_end):
-            if raw[i] == UInt8(0x0D):
-                status_eol = i
-                break
-        if status_eol < 0:
-            fail_connection("websocket handshake: malformed status line")
-        var status_line_bytes = List[UInt8](capacity=status_eol)
-        for i in range(status_eol):
-            status_line_bytes.append(raw[i])
-        var status_line = String(unsafe_from_utf8=Span(status_line_bytes))
-        if status_line.find("101") < 0:
-            fail_connection(
-                "websocket handshake failed: " + status_line
-            )
+        var head_bytes = List[UInt8](capacity=header_end)
+        for i in range(header_end - 4):
+            head_bytes.append(raw[i])
+        try:
+            var chosen = check_handshake_response(String(unsafe_from_utf8=Span(head_bytes)), key, protocol)
+            # A server that names no subprotocol speaks what the URL implies.
+            if len(chosen) == 0:
+                chosen = String("json") if self.format == "json" else String("cbor")
+            self.protocol = chosen
+        except e:
+            fail_connection(String(e))
 
         for i in range(header_end, len(raw)):
             self.receive_buffer.append(raw[i])
 
     def _recv_frame(mut self) -> Tuple[UInt8, List[UInt8]]:
         while True:
-            var parsed = try_parse_frame(self.receive_buffer)
-            if parsed:
-                var frame = parsed.value().copy()
-                var remaining = List[UInt8]()
-                for i in range(frame.bytes_consumed, len(self.receive_buffer)):
-                    remaining.append(self.receive_buffer[i])
-                self.receive_buffer = remaining^
-                return Tuple(frame.opcode, frame.payload.copy())
+            var frame = self._take_buffered_frame()
+            if frame:
+                return frame.value().copy()
+            self._read_more()
 
-            # Read into a local to sidestep Mojo's alias checker; copying
-            # into receive_buffer afterwards keeps it happy.
-            var chunk = List[UInt8]()
-            var got = self._raw_read(chunk, 4096)
-            if got == 0:
-                fail_connection("websocket: peer closed mid-frame")
-            for i in range(got):
-                self.receive_buffer.append(chunk[i])
+    def _take_buffered_frame(mut self) -> Optional[Tuple[UInt8, List[UInt8]]]:
+        var parsed = try_parse_frame(self.receive_buffer)
+        if not parsed:
+            return None
+        var frame = parsed.value().copy()
+        var remaining = List[UInt8]()
+        for i in range(frame.bytes_consumed, len(self.receive_buffer)):
+            remaining.append(self.receive_buffer[i])
+        self.receive_buffer = remaining^
+        return Optional(Tuple(frame.opcode, frame.payload.copy()))
 
-    # ----- envelope inspection (format-aware) ---------------------------
+    def _read_more(mut self, timeout_ms: Int = -1):
+        """Reads what the socket has. With `timeout_ms`, a wss read waits
+        at most that long: a readable socket may hold only part of a TLS
+        record, and SSL_read would otherwise block for the rest."""
+        # Read into a local to sidestep Mojo's alias checker; copying
+        # into receive_buffer afterwards keeps it happy.
+        var chunk = List[UInt8]()
+        var got: Int
+        @parameter
+        if https_built():
+            if self.tls_ssl != 0 and timeout_ms >= 0:
+                tcp_set_recv_timeout_ms(self.fd, timeout_ms)
+                try:
+                    got = tls_read_some(self.tls_ssl, chunk, 4096, timeout_ok=True)
+                finally:
+                    tcp_set_recv_timeout_ms(self.fd, _RECV_TIMEOUT_MS)
+                if got < 0:
+                    return
+            else:
+                got = self._raw_read(chunk, 4096)
+        else:
+            got = self._raw_read(chunk, 4096)
+        if got == 0:
+            self._drop_connection()
+            fail_connection("websocket: peer closed the connection")
+        for i in range(got):
+            self.receive_buffer.append(chunk[i])
+
+    def _wait_readable(mut self, timeout_ms: Int) -> Bool:
+        @parameter
+        if https_built():
+            if self.tls_ssl != 0 and tls_pending(self.tls_ssl) > 0:
+                return True
+        return tcp_wait_readable(self.fd, timeout_ms)
+
+    def _is_data(mut self, opcode: UInt8, body: List[UInt8]) -> Bool:
+        """Answers control frames; True for a text or binary message."""
+        if opcode == OPCODE_PING:
+            var pong = build_client_frame(OPCODE_PONG, body.copy(), self._next_mask())
+            self._raw_write(Span(pong))
+            return False
+        if opcode == OPCODE_CLOSE:
+            self._drop_connection()
+            fail_connection("websocket peer sent close frame")
+        return opcode == OPCODE_BINARY or opcode == OPCODE_TEXT
 
     def _peek_request_id(self, payload: List[UInt8]) -> String:
         # The SDK writes `id` first; the parser is non-tolerant by design.
@@ -336,28 +458,27 @@ struct WebSocketTransport(Copyable, Movable):
             return _json_envelope_id(payload)
         return _cbor_envelope_id(payload)
 
-    def _is_notification(self, payload: List[UInt8]) -> Bool:
-        if self.format == "json":
-            return _json_is_notification(payload)
-        return _cbor_is_notification(payload)
-
-    def _queue_notification(mut self, var payload: List[UInt8]):
-        if self.format == "json":
-            var notif = _json_parse_notification(payload^)
-            if notif:
-                self.pending_notifications.append(notif.value().copy())
-        else:
-            var codec = CborCodec()
-            var parsed = codec.decode_live_notification(payload)
-            if parsed:
-                var triple = parsed.value().copy()
-                self.pending_notifications.append(
-                    LiveNotificationRaw(
-                        query_id=triple[0],
-                        action=triple[1],
-                        record_raw=triple[2].copy(),
-                    )
-                )
+    def _queue_if_notification(mut self, payload: List[UInt8]) -> Bool:
+        """Queues `payload` if it is a live notification: a message with
+        no `id` whose `result` is `{ id, action, record, result }`."""
+        var message: Value
+        try:
+            if self.format == "json":
+                message = decode_json_value(payload)
+            else:
+                message = decode_value(payload, self.protocol == "cbor.2")
+        except:
+            return False
+        if not message.is_object() or message.contains("error"):
+            return False
+        var result = message.get("result")
+        if not result or not result.value().contains("action"):
+            return False
+        try:
+            self.pending_notifications.append(LiveNotification.from_value(result.value()))
+        except:
+            return False
+        return True
 
 
 # ----- format-specific envelope helpers -----------------------------------
@@ -410,11 +531,6 @@ def _cbor_envelope_id(payload: List[UInt8]) -> Optional[String]:
     return None
 
 
-def _cbor_is_notification(payload: List[UInt8]) -> Bool:
-    var id = _cbor_envelope_id(payload)
-    return not id
-
-
 fn _json_first_id(payload: List[UInt8]) -> String:
     var s = String(unsafe_from_utf8=Span(payload))
     var p = s.find('"id":')
@@ -433,56 +549,14 @@ fn _json_first_id(payload: List[UInt8]) -> String:
     return out^
 
 
-fn _json_envelope_id(payload: List[UInt8]) -> Optional[String]:
-    var s = String(unsafe_from_utf8=Span(payload))
-    var p = s.find('"id":')
-    if p < 0:
-        return None
-    var i = p + 5
-    while i < len(s) and (s[i:i + 1] == " " or s[i:i + 1] == "\t"):
-        i += 1
-    if i + 4 <= len(s) and s[i:i + 4] == "null":
-        return None
-    if i >= len(s) or s[i:i + 1] != '"':
-        return None
-    i += 1
-    var out = String("")
-    while i < len(s) and s[i:i + 1] != '"':
-        out += s[i:i + 1]
-        i += 1
-    return Optional(out^)
-
-
-fn _json_is_notification(payload: List[UInt8]) -> Bool:
-    var s = String(unsafe_from_utf8=Span(payload))
-    return s.find('"id":null') >= 0
-
-
-def _json_parse_notification(payload: List[UInt8]) -> Optional[LiveNotificationRaw]:
-    # SurrealDB notification shape:
-    #   {"id":null,"result":{"id":<query>,"action":"CREATE","result":{...}}}
-    # Pulls query id and action; record_raw is the whole payload.
-    var s = String(unsafe_from_utf8=Span(payload))
-    var result_pos = s.find('"result":')
-    if result_pos < 0:
-        return None
-    var query_id = _extract_string_field(s, result_pos, "id")
-    var action = _extract_string_field(s, result_pos, "action")
-    if len(action) == 0:
-        action = "UPDATE"
-    return Optional(LiveNotificationRaw(
-        query_id=query_id^, action=action^, record_raw=payload.copy()
-    ))
-
-
-fn _extract_string_field(s: String, start: Int, field: String) -> String:
-    var needle = String('"') + field + '":"'
-    var p = s.find(needle, start)
-    if p < 0:
-        return ""
-    var i = p + len(needle)
-    var out = String("")
-    while i < len(s) and s[i:i + 1] != '"':
-        out += s[i:i + 1]
-        i += 1
-    return out^
+def _json_envelope_id(payload: List[UInt8]) -> Optional[String]:
+    """None when the top-level `id` is absent or null. A notification's
+    nested `result.id` must not be mistaken for it."""
+    try:
+        var message = decode_json_value(payload)
+        var id = message.get("id")
+        if id and id.value().is_string():
+            return Optional(id.value().as_string())
+    except:
+        pass
+    return None

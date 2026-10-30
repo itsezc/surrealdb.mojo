@@ -1,3 +1,7 @@
+"""Experimental SurrealDB SDK for Mojo: HTTP and WebSocket, CBOR and JSON,
+against SurrealDB 3.x and 4.0. The API may change without notice."""
+
+
 from .client import (
     AsyncSessionHandle,
     AsyncSurrealClient,
@@ -6,8 +10,17 @@ from .client import (
     SurrealClient,
     TransactionHandle,
 )
-from .cbor import CborCodec, CborTags, CborValueDecoder, CborValueEncoder, DecodedValue, encode_none
-from .json import JsonCodec
+from .cbor import (
+    CborCodec,
+    CborTags,
+    CborValueDecoder,
+    CborValueEncoder,
+    DecodedValue,
+    decode_value,
+    encode_none,
+    encode_value,
+)
+from .json import JsonCodec, decode_json_value, encode_json_value
 from .errors import (
     SurrealError,
     SurrealErrorInfo,
@@ -50,10 +63,9 @@ from .transport import (
     EngineCapabilities,
     EngineType,
     HttpTransport,
-    LiveNotificationRaw,
     WebSocketTransport,
 )
-from .live import LiveNotification, LiveQuery
+from .live import LiveAction, LiveNotification, LiveQuery
 from .auth import StaticCredentialProvider
 from .value import (
     BoundExcluded,
@@ -64,21 +76,29 @@ from .value import (
     FileRef,
     FutureValue,
     GeometryCollection,
+    GeometryType,
     GeometryLine,
     GeometryMultiLine,
     GeometryMultiPoint,
     GeometryMultiPolygon,
     GeometryPoint,
     GeometryPolygon,
+    RangeBound,
     RangeValue,
     RecordId,
     SurrealSet,
     Table,
     Uuid,
+    Value,
+    ValueKind,
+    escape_ident,
+    quote_string,
 )
 
 
 comptime SDK_NAME = "surrealdb.mojo"
+# Must match `version` in pixi.toml; tests/unit/test_version.mojo checks.
 comptime SDK_VERSION = "0.2.0"
+# Servers this SDK is tested against: 3.x and the 4.0 line.
 comptime SURREALDB_COMPAT_MIN = "3.0.0"
-comptime SURREALDB_COMPAT_MAX_EXCLUSIVE = "4.0.0"
+comptime SURREALDB_COMPAT_MAX_EXCLUSIVE = "5.0.0"

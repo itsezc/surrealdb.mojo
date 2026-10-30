@@ -2,7 +2,12 @@ from std.collections import List, Optional
 
 from ..types import RpcRequest
 from ..cbor.codec import CborCodec
+from ..cbor.value_codec import encode_value
+from ..errors import fail_serialization
 from ..json.codec import JsonCodec
+from ..json.value import decode_json_value, encode_json_value
+from ..value.types import Uuid
+from ..value.value import Value, ValueKind
 from .methods import RpcMethod
 
 
@@ -97,6 +102,43 @@ struct RequestBuilder(Copyable, Movable):
         params.append(self._text(database))
         return self.make(RpcMethod.USE, params=params^, session=session)
 
+    def use_values(
+        mut self,
+        namespace: Value,
+        database: Value,
+        session: Optional[String] = None,
+    ) -> RpcRequest:
+        """`use` with each side as the server reads it: a string selects,
+        NULL clears, NONE leaves the current selection."""
+        var params = List[List[UInt8]]()
+        params.append(self.value(namespace))
+        params.append(self.value(database))
+        return self.make(RpcMethod.USE, params=params^, session=session)
+
+    def value(self, v: Value) -> List[UInt8]:
+        """`v` encoded in this builder's wire format."""
+        if self._is_json():
+            var text = encode_json_value(v)
+            return List[UInt8](text.as_bytes())
+        return encode_value(v, self.cbor.cbor2)
+
+    def query(
+        mut self,
+        query: String,
+        vars: Value,
+        session: Optional[String] = None,
+        txn: Optional[String] = None,
+    ) -> RpcRequest:
+        """`vars` must be an object; each field is bound as `$field`."""
+        if not vars.is_object():
+            fail_serialization("query variables must be an object, got " + vars.kind)
+        if self._is_json():
+            _check_plain_json(vars)
+        var params = List[List[UInt8]]()
+        params.append(self._text(query))
+        params.append(self.value(vars))
+        return self.make(RpcMethod.QUERY, params=params^, session=session, txn=txn)
+
     def query(
         mut self,
         query: String,
@@ -104,17 +146,8 @@ struct RequestBuilder(Copyable, Movable):
         session: Optional[String] = None,
         txn: Optional[String] = None,
     ) -> RpcRequest:
-        var params = List[List[UInt8]]()
-        params.append(self._text(query))
-        # Bindings is an object on the wire. Default "{}" -> native empty
-        # object; otherwise pass through (JSON only for now).
-        if bindings_json == "{}":
-            params.append(self._empty_object())
-        elif self._is_json():
-            params.append(self.json.encode_raw(bindings_json))
-        else:
-            params.append(self.cbor.encode_text(bindings_json))
-        return self.make(RpcMethod.QUERY, params=params^, session=session, txn=txn)
+        """Bindings given as a JSON object, e.g. `{"name": "Tobie"}`."""
+        return self.query(query, parse_bindings_json(bindings_json), session=session, txn=txn)
 
     def begin(mut self, session: Optional[String] = None) -> RpcRequest:
         return self.make(RpcMethod.BEGIN, session=session)
@@ -204,11 +237,12 @@ struct RequestBuilder(Copyable, Movable):
     def live_query(
         mut self,
         table: String,
+        diff: Bool = False,
         session: Optional[String] = None,
     ) -> RpcRequest:
         var params = List[List[UInt8]]()
         params.append(self._text(table))
-        params.append(self._bool(False))
+        params.append(self._bool(diff))
         return self.make(RpcMethod.LIVE, params=params^, session=session)
 
     def kill_query(
@@ -216,6 +250,40 @@ struct RequestBuilder(Copyable, Movable):
         query_id: String,
         session: Optional[String] = None,
     ) -> RpcRequest:
+        # The server expects the UUID the live query returned, not text.
         var params = List[List[UInt8]]()
-        params.append(self._text(query_id))
+        params.append(self.value(Value(Uuid(query_id))))
         return self.make(RpcMethod.KILL, params=params^, session=session)
+
+
+def _check_plain_json(v: Value):
+    """JSON has no type tags, so a duration, record id, UUID and so on would
+    reach the server as a string, and NONE as NULL. Refuse rather than
+    change the type."""
+    var kind = v.kind
+    if kind == ValueKind.ARRAY or kind == ValueKind.OBJECT:
+        for item in v.items():
+            _check_plain_json(item)
+    elif not (
+        kind == ValueKind.NULL or kind == ValueKind.BOOL
+        or kind == ValueKind.INT or kind == ValueKind.FLOAT or kind == ValueKind.STRING
+        # Sized numbers widen to plain numbers, as plain cbor widens them.
+        or v.is_sized_int() or v.is_sized_float()
+    ):
+        fail_serialization(
+            "a " + kind + " variable can't be sent over JSON without becoming a"
+            " string; use the CBOR format (the default) to bind typed values"
+        )
+
+
+def parse_bindings_json(bindings_json: String) -> Value:
+    """Parses query bindings given as JSON text into an object Value."""
+    var vars: Value
+    try:
+        vars = decode_json_value(List[UInt8](bindings_json.as_bytes()))
+    except e:
+        fail_serialization("query bindings are not valid JSON: " + String(e))
+        return Value.object()
+    if not vars.is_object():
+        fail_serialization("query bindings must be a JSON object, got " + vars.kind)
+    return vars^

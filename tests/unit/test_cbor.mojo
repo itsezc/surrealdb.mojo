@@ -104,22 +104,55 @@ def test_decode_renders_none_tag_as_keyword():
     assert_equal(codec.decode_value_to_string(payload), "NONE")
 
 
-def test_decode_renders_uuid_tag_as_inner_string():
-    """tag(9, "deadbeef") should render as just the inner string."""
+def test_decode_renders_uuid_tags():
+    """Tag 37 renders as a SurrealQL uuid literal. The text form, tag 9, is
+    refused, as SurrealDB 4.0 refuses it."""
     var codec = CborCodec()
-    var payload = List[UInt8]()
-    payload.append(UInt8(0xC9))  # tag 9 (UUID_STRING)
-    payload.append(UInt8(0x68))  # text(8)
-    payload.append(UInt8(0x64))  # 'd'
-    payload.append(UInt8(0x65))  # 'e'
-    payload.append(UInt8(0x61))  # 'a'
-    payload.append(UInt8(0x64))  # 'd'
-    payload.append(UInt8(0x62))  # 'b'
-    payload.append(UInt8(0x65))  # 'e'
-    payload.append(UInt8(0x65))  # 'e'
-    payload.append(UInt8(0x66))  # 'f'
-    var s = codec.decode_value_to_string(payload)
-    assert_equal(s, '"deadbeef"')
+    var text = String("550e8400-e29b-41d4-a716-446655440000")
+    assert_true(
+        codec.decode_value_to_string(codec.encode_tagged_text(9, text)).startswith("<undecodable")
+    )
+    var raw = List[UInt8]()
+    for b in [0x55, 0x0E, 0x84, 0x00, 0xE2, 0x9B, 0x41, 0xD4, 0xA7, 0x16, 0x44, 0x66, 0x55, 0x44, 0x00, 0x00]:
+        raw.append(UInt8(b))
+    assert_equal(
+        codec.decode_value_to_string(codec.encode_tagged_bytes(37, raw)),
+        "u'" + text + "'",
+    )
+
+
+def test_decode_renders_floats():
+    """Floats used to render as `<float64>`."""
+    var codec = CborCodec()
+    assert_equal(codec.decode_value_to_string(codec.encode_float64(1.5)), "1.5f")
+    assert_equal(codec.decode_value_to_string(codec.encode_float64(-2.0)), "-2f")
+
+
+def test_decode_rpc_response_with_float_inside_result():
+    """A float inside `result` used to derail the envelope walk, so the
+    result (and any key after it) was lost."""
+    var codec = CborCodec()
+    var items = List[List[UInt8]]()
+    items.append(codec.encode_float64(1.5))
+    items.append(codec.encode_int(7))
+    var pairs = List[Tuple[String, List[UInt8]]]()
+    pairs.append(Tuple(String("result"), codec.encode_array(items^)))
+    pairs.append(Tuple(String("id"), codec.encode_text("9")))
+    var resp = codec.decode_rpc_response(codec.encode_map(pairs))
+    assert_equal(resp.id.value(), "9")
+    assert_equal(resp.value()[0].as_float(), 1.5)
+    assert_equal(resp.value()[1].as_int(), 7)
+
+
+def test_decode_rpc_response_keeps_typed_value():
+    var codec = CborCodec()
+    var pairs = List[Tuple[String, List[UInt8]]]()
+    pairs.append(Tuple(String("id"), codec.encode_text("4")))
+    pairs.append(Tuple(String("result"), codec.encode_float64(0.25)))
+    var resp = codec.decode_rpc_response(codec.encode_map(pairs))
+    assert_true(resp.is_ok())
+    assert_equal(resp.value().as_float(), 0.25)
+    assert_equal(resp.result.value(), "0.25f")
 
 
 def main():

@@ -1,4 +1,43 @@
+# Builders for common statements. Targets are escaped and data is parsed
+# from JSON and re-rendered as escaped SurrealQL, so neither can inject
+# SurrealQL. Clause methods (`fields`, `select`, `where_clause`, `order_by`, `fetch`,
+# `set_field`) take raw SurrealQL by design: never build them from
+# untrusted input; bind values with `client.query(sql, vars)` instead.
+
 from std.collections import List, Optional
+
+from .errors import fail_serialization
+from .json.value import decode_json_value
+from .value.value import Value, ValueKind, escape_ident
+
+
+def parse_target(thing: String) -> Value:
+    """Reads a CRUD target given as text. A plain string is ALWAYS a table
+    name, whatever it contains: `person:tobie` is a table with that name, not
+    a record id. It is never parsed, coerced or refused for holding a colon,
+    because a table can legitimately be named that way. Only the empty string
+    is refused. To target a record, pass a typed `Value` (`RecordId(table,
+    key)` or `Value.record_id(table, key)`), which also covers int, UUID,
+    array, object and range keys."""
+    if len(thing) == 0:
+        fail_serialization("empty table name")
+    return Value.table(thing)
+
+
+def render_target(target: Value) -> String:
+    """`target` (a table or record id) as escaped SurrealQL."""
+    if target.kind != ValueKind.TABLE and target.kind != ValueKind.RECORD_ID:
+        fail_serialization("a target must be a table or record id, got " + target.kind)
+    return target.to_string()
+
+
+def parse_json_data(json: String) -> Value:
+    """Parses statement data given as JSON text."""
+    try:
+        return decode_json_value(List[UInt8](json.as_bytes()))
+    except e:
+        fail_serialization("data is not valid JSON: " + String(e))
+        return Value.none()
 
 
 struct SelectBuilder(Copyable, Movable):
@@ -44,7 +83,7 @@ struct SelectBuilder(Copyable, Movable):
         return self^
 
     def build(self) -> String:
-        var out = "SELECT " + self.projection + " FROM " + self.target
+        var out = "SELECT " + self.projection + " FROM " + render_target(parse_target(self.target))
 
         if len(self.conditions) > 0:
             out += " WHERE "
@@ -85,13 +124,14 @@ struct CreateBuilder(Copyable, Movable):
         return self^
 
     def set_field(var self, field: String, value: String) -> Self:
+        """`field = value`, both raw SurrealQL."""
         self.set_clauses.append(field + " = " + value)
         return self^
 
     def build(self) -> String:
-        var out = "CREATE " + self.target
+        var out = "CREATE " + render_target(parse_target(self.target))
         if self.content_json:
-            out += " CONTENT " + self.content_json.value()
+            out += " CONTENT " + parse_json_data(self.content_json.value()).to_string()
         elif len(self.set_clauses) > 0:
             out += " SET "
             for i in range(len(self.set_clauses)):
@@ -138,16 +178,16 @@ struct UpdateBuilder(Copyable, Movable):
         return self^
 
     def build(self) -> String:
-        var out = "UPDATE " + self.target
+        var out = "UPDATE " + render_target(parse_target(self.target))
+        out += " " + self.mode + " " + parse_json_data(self.body).to_string()
 
+        # WHERE follows the data clause in SurrealQL.
         if len(self.conditions) > 0:
             out += " WHERE "
             for i in range(len(self.conditions)):
                 if i > 0:
                     out += " AND "
                 out += self.conditions[i]
-
-        out += " " + self.mode + " " + self.body
         return out + ";"
 
 
@@ -172,7 +212,10 @@ struct UpsertBuilder(Copyable, Movable):
         return self^
 
     def build(self) -> String:
-        return "UPSERT " + self.target + " " + self.mode + " " + self.body + ";"
+        return (
+            "UPSERT " + render_target(parse_target(self.target)) + " " + self.mode + " "
+            + parse_json_data(self.body).to_string() + ";"
+        )
 
 
 struct DeleteBuilder(Copyable, Movable):
@@ -188,7 +231,7 @@ struct DeleteBuilder(Copyable, Movable):
         return self^
 
     def build(self) -> String:
-        var out = "DELETE " + self.target
+        var out = "DELETE " + render_target(parse_target(self.target))
 
         if len(self.conditions) > 0:
             out += " WHERE "
@@ -219,9 +262,10 @@ struct InsertBuilder(Copyable, Movable):
         return self^
 
     def build(self) -> String:
+        var data = parse_json_data(self.data_json).to_string()
         if self.is_relation:
-            return "INSERT RELATION INTO " + self.table + " " + self.data_json + ";"
-        return "INSERT INTO " + self.table + " " + self.data_json + ";"
+            return "INSERT RELATION INTO " + escape_ident(self.table) + " " + data + ";"
+        return "INSERT INTO " + escape_ident(self.table) + " " + data + ";"
 
 
 # Backward-compatible alias: the old QueryBuilder is now SelectBuilder

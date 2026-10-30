@@ -1,5 +1,6 @@
 struct CborTags:
-    # IANA / SurrealDB
+    # IANA / SurrealDB. Tags 0, 9 and 13 are text forms that SurrealDB 4.0
+    # refuses; the SDK sends and reads 12, 37 and 14 instead.
     comptime SPEC_DATETIME = 0
     comptime NONE = 6
     comptime TABLE = 7
@@ -29,3 +30,14 @@ struct CborTags:
     comptime GEOMETRY_MULTI_LINE = 92
     comptime GEOMETRY_MULTI_POLYGON = 93
     comptime GEOMETRY_COLLECTION = 94
+
+    # Sized numbers, cbor.2 only (surrealdb-protocol spec/cbor-tags.yaml)
+    comptime I8 = 180
+    comptime U8 = 181
+    comptime I16 = 182
+    comptime U16 = 183
+    comptime I32 = 184
+    comptime U32 = 185
+    comptime U64 = 186
+    comptime F16 = 187
+    comptime F32 = 188

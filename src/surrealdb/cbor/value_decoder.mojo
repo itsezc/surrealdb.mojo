@@ -147,9 +147,9 @@ struct CborValueDecoder:
 
         # bytes
         if major == 2:
-            var end = cursor + value
-            if end > len(payload):
+            if value < 0 or value > len(payload) - cursor:
                 return Tuple(DecodedValue.null(), at)
+            var end = cursor + value
             var b = List[UInt8](capacity=value)
             for i in range(cursor, end):
                 b.append(payload[i])
@@ -157,9 +157,9 @@ struct CborValueDecoder:
 
         # text
         if major == 3:
-            var end = cursor + value
-            if end > len(payload):
+            if value < 0 or value > len(payload) - cursor:
                 return Tuple(DecodedValue.null(), at)
+            var end = cursor + value
             var b = List[UInt8](capacity=value)
             for i in range(cursor, end):
                 b.append(payload[i])
@@ -170,6 +170,8 @@ struct CborValueDecoder:
             var items = List[DecodedValue]()
             var pos = cursor
             for _ in range(value):
+                if pos >= len(payload):
+                    return Tuple(DecodedValue.null(), at)  # truncated
                 var item = self._decode_at(payload, pos)
                 items.append(item[0].copy())
                 pos = item[1]
@@ -180,6 +182,8 @@ struct CborValueDecoder:
             var items = List[DecodedValue]()
             var pos = cursor
             for _ in range(value * 2):
+                if pos >= len(payload):
+                    return Tuple(DecodedValue.null(), at)  # truncated
                 var item = self._decode_at(payload, pos)
                 items.append(item[0].copy())
                 pos = item[1]
@@ -201,26 +205,17 @@ struct CborValueDecoder:
                 return Tuple(DecodedValue.boolean(True), cursor)
             if ai == 22 or ai == 23:
                 return Tuple(DecodedValue.null(), cursor)
+            # For floats, _read_head has already consumed the payload bytes
+            # and returned them as `value`; reinterpret (not convert) them.
+            if ai == 25:
+                var f16 = bitcast[DType.float16](UInt16(value))
+                return Tuple(DecodedValue.float(Float64(f16)), cursor)
             if ai == 26:
-                # float32 — read 4 bytes
-                if cursor + 4 > len(payload):
-                    return Tuple(DecodedValue.null(), at)
-                var bits = (
-                    (Int(payload[cursor]) << 24)
-                    | (Int(payload[cursor + 1]) << 16)
-                    | (Int(payload[cursor + 2]) << 8)
-                    | Int(payload[cursor + 3])
-                )
-                return Tuple(DecodedValue.float(Float64(bits)), cursor + 4)
+                var f32 = bitcast[DType.float32](UInt32(value))
+                return Tuple(DecodedValue.float(Float64(f32)), cursor)
             if ai == 27:
-                # float64 — read 8 bytes
-                if cursor + 8 > len(payload):
-                    return Tuple(DecodedValue.null(), at)
-                var bits = 0
-                for i in range(8):
-                    bits = (bits << 8) | Int(payload[cursor + i])
-                var f = bitcast[DType.float64](UInt64(bits))
-                return Tuple(DecodedValue.float(Float64(f)), cursor + 8)
+                var f64 = bitcast[DType.float64](UInt64(value))
+                return Tuple(DecodedValue.float(Float64(f64)), cursor)
             return Tuple(DecodedValue.null(), cursor)
 
         return Tuple(DecodedValue.null(), self.codec._item_end(payload, at))
@@ -238,11 +233,21 @@ struct CborValueDecoder:
         return RecordId(table_name, record_id)
 
     def to_uuid(self, v: DecodedValue) -> Uuid:
-        if v.kind != "tagged" or v.tag_num != CborTags.UUID_STRING:
-            raise Error("DecodedValue is not a UUID (tag " + String(CborTags.UUID_STRING) + ")")
+        # The server sends tag 37 (16 raw bytes); tag 9 (text) is accepted too.
+        if v.kind != "tagged" or (
+            v.tag_num != CborTags.SPEC_UUID and v.tag_num != CborTags.UUID_STRING
+        ):
+            raise Error("DecodedValue is not a UUID (tag 37 or 9)")
         if len(v.tagged_items) == 0:
             raise Error("UUID tag has no inner value")
-        return Uuid(v.tagged_items[0].text_val)
+        var inner = v.tagged_items[0].copy()
+        if v.tag_num == CborTags.SPEC_UUID:
+            if inner.kind != "bytes":
+                raise Error("UUID tag 37 must wrap a byte string")
+            return Uuid.from_bytes(inner.bytes_val)
+        if inner.kind != "text":
+            raise Error("UUID tag 9 must wrap a text string")
+        return Uuid(inner.text_val)
 
     def to_datetime(self, v: DecodedValue) -> DateTime:
         if v.kind != "tagged" or v.tag_num != CborTags.CUSTOM_DATETIME:
@@ -257,13 +262,28 @@ struct CborValueDecoder:
         raise Error("DateTime inner value has unexpected format")
 
     def to_duration(self, v: DecodedValue) -> Duration:
-        if v.kind != "tagged" or v.tag_num != CborTags.DURATION_STRING:
-            raise Error("DecodedValue is not a Duration (tag " + String(CborTags.DURATION_STRING) + ")")
+        # The server sends tag 14 ([seconds?, nanos?], trailing zeros
+        # omitted); tag 13 (duration text such as "1h30m") is accepted too.
+        if v.kind != "tagged" or (
+            v.tag_num != CborTags.DURATION_COMPACT and v.tag_num != CborTags.DURATION_STRING
+        ):
+            raise Error("DecodedValue is not a Duration (tag 14 or 13)")
         if len(v.tagged_items) == 0:
             raise Error("Duration tag has no inner value")
         var inner = v.tagged_items[0].copy()
-        if inner.kind == "array" and len(inner.array_items) >= 2:
-            return Duration(inner.array_items[0].int_val, inner.array_items[1].int_val)
-        if inner.kind == "int":
-            return Duration(inner.int_val, 0)
-        raise Error("Duration inner value has unexpected format")
+        if v.tag_num == CborTags.DURATION_STRING:
+            if inner.kind != "text":
+                raise Error("Duration tag 13 must wrap a text string")
+            return Duration.parse(inner.text_val)
+        if inner.kind != "array" or len(inner.array_items) > 2:
+            raise Error("Duration tag 14 must wrap an array of at most 2 integers")
+        for item in inner.array_items:
+            if item.kind != "int":
+                raise Error("Duration tag 14 must wrap integers")
+        var seconds = 0
+        var nanos = 0
+        if len(inner.array_items) >= 1:
+            seconds = inner.array_items[0].int_val
+        if len(inner.array_items) == 2:
+            nanos = inner.array_items[1].int_val
+        return Duration(seconds, nanos)
