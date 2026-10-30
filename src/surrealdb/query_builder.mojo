@@ -8,129 +8,20 @@ from std.collections import List, Optional
 
 from .errors import fail_serialization
 from .json.value import decode_json_value
-from .value.types import Uuid
 from .value.value import Value, ValueKind, escape_ident
 
 
 def parse_target(thing: String) -> Value:
-    """Reads a CRUD target given as text: `table` is a table and
-    `table:key` a record id. Either part may be wrapped in backticks (or
-    the key in ⟨⟩), with `\\` escapes. A key of digits in the signed 64-bit
-    range is an int key and any other bare key a string key. Array, object
-    and range keys are refused: pass a typed `RecordId` Value for those.
-    A `u'...'` key is a UUID; generated keys (`ulid()`, `uuid()`,
-    `rand()`) are refused."""
-    var table: String
-    var rest: String
-    if thing.startswith("`"):
-        var close = _closing(thing, 1, "`")
-        table = _unescape(String(thing[1:close]))
-        rest = String(thing[close + 1 : len(thing)])
-        if len(rest) > 0 and not rest.startswith(":"):
-            fail_serialization("invalid target '" + thing + "'")
-    else:
-        var colon = thing.find(":")
-        if colon < 0:
-            table = thing
-            rest = String("")
-        else:
-            table = String(thing[0:colon])
-            rest = String(thing[colon : len(thing)])
-    if len(table) == 0:
-        fail_serialization("empty table name in '" + thing + "'")
-    if len(rest) == 0:
-        return Value.table(table)
-    var key = String(rest[1 : len(rest)])
-    if len(key) == 0:
-        fail_serialization("invalid record id '" + thing + "'")
-    if key.startswith("`"):
-        if _closing(key, 1, "`") != len(key) - 1:
-            fail_serialization("invalid record id '" + thing + "'")
-        return Value.record_id(table, Value.string(_unescape(String(key[1 : len(key) - 1]))))
-    if key.startswith("⟨"):
-        var open_len = len("⟨")
-        if _closing(key, open_len, "⟩") != len(key) - open_len:
-            fail_serialization("invalid record id '" + thing + "'")
-        return Value.record_id(
-            table, Value.string(_unescape(String(key[open_len : len(key) - open_len])))
-        )
-    if (key.startswith("u'") and key.endswith("'")) or (key.startswith('u"') and key.endswith('"')):
-        # A UUID literal key, as the renderer writes it.
-        var uuid = Uuid(String(key[2 : len(key) - 1]))
-        try:
-            _ = uuid.to_bytes()
-        except:
-            fail_serialization("invalid UUID key in '" + thing + "'")
-        return Value.record_id(table, Value(uuid))
-    if key == "ulid()" or key == "uuid()" or key == "rand()":
-        fail_serialization(
-            "generated record keys ('" + thing + "') aren't supported as targets; pass"
-            " the table alone for a random id, or write the statement with query()"
-        )
-    if key.startswith("[") or key.startswith("{") or key.find("..") >= 0:
-        fail_serialization(
-            "array, object and range record keys can't be given as text ('" + thing
-            + "'); pass a RecordId Value instead"
-        )
-    var number = _parse_i64(key)
-    if number:
-        return Value.record_id(table, Value.integer(number.value()))
-    return Value.record_id(table, Value.string(key))
-
-
-def _closing(text: String, start: Int, delimiter: String) -> Int:
-    """The byte offset of the `delimiter` closing a quoted part that begins
-    at `start`, skipping `\\x` escapes. Raises if there is none."""
-    var bytes = text.as_bytes()
-    var i = start
-    while i < len(bytes):
-        if Int(bytes[i]) == 0x5C:
-            i += 2
-            continue
-        if String(text[i : min(i + len(delimiter), len(bytes))]) == delimiter:
-            return i
-        i += 1
-    fail_serialization("unterminated quote in '" + text + "'")
-    return -1
-
-
-fn _unescape(text: String) -> String:
-    """Drops the backslash from each `\\x` escape inside a quoted key."""
-    var bytes = text.as_bytes()
-    var out = List[UInt8](capacity=len(bytes))
-    var i = 0
-    while i < len(bytes):
-        if Int(bytes[i]) == 0x5C and i + 1 < len(bytes):
-            i += 1
-        out.append(bytes[i])
-        i += 1
-    return String(unsafe_from_utf8=Span(out))
-
-
-fn _parse_i64(text: String) -> Optional[Int]:
-    """`text` as a signed 64-bit integer, or None if it is not one (including
-    when it is out of range)."""
-    var bytes = text.as_bytes()
-    var negative = len(bytes) > 0 and Int(bytes[0]) == 0x2D
-    var start = 1 if negative else 0
-    if len(bytes) == start or len(bytes) - start > 19:
-        return None
-    # Accumulate as a negative number so that Int.MIN fits.
-    var value = 0
-    for i in range(start, len(bytes)):
-        var c = Int(bytes[i])
-        if c < 0x30 or c > 0x39:
-            return None
-        var digit = c - 0x30
-        # value * 10 - digit must stay >= -9223372036854775808.
-        if value < -922337203685477580 or (value == -922337203685477580 and digit > 8):
-            return None
-        value = value * 10 - digit
-    if negative:
-        return Optional(value)
-    if value == Int.MIN:
-        return None
-    return Optional(-value)
+    """Reads a CRUD target given as text. A plain string is ALWAYS a table
+    name, whatever it contains: `person:tobie` is a table with that name, not
+    a record id. It is never parsed, coerced or refused for holding a colon,
+    because a table can legitimately be named that way. Only the empty string
+    is refused. To target a record, pass a typed `Value` (`RecordId(table,
+    key)` or `Value.record_id(table, key)`), which also covers int, UUID,
+    array, object and range keys."""
+    if len(thing) == 0:
+        fail_serialization("empty table name")
+    return Value.table(thing)
 
 
 def render_target(target: Value) -> String:

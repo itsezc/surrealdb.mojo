@@ -157,15 +157,21 @@ for person in resp.take(0).items():
 ```
 
 The CRUD helpers take a target and data as `Value`s, or as text (a table
-or `table:id`, and JSON):
+name, and JSON):
 
 ```mojo
 _ = client.create(Value(RecordId("person", "chiru")), data)
-_ = client.select("person:chiru")
-_ = client.update("person:chiru", '{ "age": 31 }')
-_ = client.delete("person:chiru")
+_ = client.select(Value(RecordId("person", "chiru")))
+_ = client.update(Value(RecordId("person", "chiru")), '{ "age": 31 }')
+_ = client.delete(Value(RecordId("person", "chiru")))
 _ = client.insert("person", '[{ "name": "Alice" }, { "name": "Bob" }]')
 ```
+
+A plain string target is always a table name, never a record id, even when
+it contains a colon: a table can legitimately be named `person:chiru`, so
+`client.select("person:chiru")` selects from that table and not from the
+record `chiru` in `person`. Pass a `RecordId` (or `Value.record_id(table,
+key)` for an integer, UUID or other key) to target a record.
 
 ## Query builders
 
