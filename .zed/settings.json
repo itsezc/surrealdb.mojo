@@ -1,0 +1,7 @@
+{
+  "lsp": {
+    "mojo-lsp-server": {
+      "initialization_options": {}
+    }
+  }
+}
